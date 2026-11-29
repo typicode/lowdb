@@ -1,2 +1,2 @@
-export type { Db, DeepReadonly, Options, Schema } from "./db.js";
-export { open } from "./db.js";
+export type { Db, DeepReadonly, Options, Schema } from "./db.ts";
+export { open } from "./db.ts";

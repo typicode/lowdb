@@ -11,7 +11,6 @@
 import {
   closeSync,
   fstatSync,
-  fsync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -22,8 +21,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-
-const EVERYSEC_MS = 1000;
 
 // The files held by a Log
 const held = new Set<string>();
@@ -68,7 +65,6 @@ function fsyncDir(dir: string): void {
 
 export class Log {
   readonly file: string;
-  #fsync: boolean | "everysec";
 
   #fd = -1;
   #ino = 0;
@@ -76,12 +72,8 @@ export class Log {
   #snapshotBytes = 0;
   #closed = false;
 
-  // 'everysec' only: text was written since the last fsync was started
-  #dirty = false;
-  #timer: NodeJS.Timeout | undefined;
-
   /** `file` is an absolute path. Throws if a Log already holds it. */
-  constructor(file: string, fsync: boolean | "everysec") {
+  constructor(file: string) {
     if (held.has(file)) {
       throw new Error(
         `lowdb: ${file} is already open in this process. Call open() once and share the returned db; two instances writing the same file would diverge.`,
@@ -89,13 +81,6 @@ export class Log {
     }
     held.add(file);
     this.file = file;
-    this.#fsync = fsync;
-
-    if (fsync === "everysec") {
-      this.#timer = setInterval(() => this.#sync(), EVERYSEC_MS);
-      // The process must be able to exit without close()
-      this.#timer.unref();
-    }
   }
 
   /** Bytes of the file */
@@ -141,12 +126,16 @@ export class Log {
     }
   }
 
-  /** Adds text at the end of the file. When it returns, the text is written. */
+  /**
+   * Adds text at the end of the file. When it returns, the text is written:
+   * it survives a crash of the process. It is not forced to disk, so a power
+   * cut can lose the most recent appends, never what came before.
+   */
   append(text: string): void {
     this.#assertUnchanged();
     const buf = Buffer.from(text);
     try {
-      writeFileSync(this.#fd, buf, { flush: this.#fsync === true });
+      writeFileSync(this.#fd, buf);
     } catch (e) {
       // Remove whatever part of the text was written. If that fails too, the
       // file can no longer be trusted to hold what was acknowledged.
@@ -158,7 +147,6 @@ export class Log {
       throw e;
     }
     this.#size += buf.length;
-    if (this.#fsync === "everysec") this.#dirty = true;
   }
 
   /** Atomically replaces the content of the file, or creates the file */
@@ -198,39 +186,18 @@ export class Log {
       throw e;
     }
     fsyncDir(path.dirname(this.file));
-    // The new file holds everything and was forced to disk before the swap
-    this.#dirty = false;
     this.#snapshotBytes = buf.length;
   }
 
-  /** Releases the file, after forcing to disk what 'everysec' has not yet */
+  /** Releases the file */
   close(): void {
-    if (this.#closed) return;
-    try {
-      if (this.#dirty && this.#fd !== -1) fsyncSync(this.#fd);
-    } finally {
-      this.#release();
-    }
+    if (!this.#closed) this.#release();
   }
 
   #release(): void {
     this.#closed = true;
-    this.#dirty = false;
-    clearInterval(this.#timer);
     this.#closeFd();
     held.delete(this.file);
-  }
-
-  // 'everysec': forces what was written to disk without blocking
-  #sync(): void {
-    if (!this.#dirty || this.#fd === -1) return;
-    this.#dirty = false;
-    const fd = this.#fd;
-    fsync(fd, (err) => {
-      // Failed: try again at the next tick. Unless the file was closed or
-      // replaced meanwhile: replace() forces the new file to disk itself.
-      if (err && fd === this.#fd) this.#dirty = true;
-    });
   }
 
   // Detects another writer (second process, manual edit, file replaced)

@@ -13,12 +13,10 @@ export function copy<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-export type FileLine = { v: number; ts?: string; ops: unknown[] };
-
-/** The lines of a file, parsed */
-export function lines(file: string): FileLine[] {
+/** The lines of a file, parsed: one array of operations each */
+export function lines(file: string): unknown[][] {
   return readFileSync(file, "utf8")
     .split("\n")
     .filter((l) => l !== "")
-    .map((l) => JSON.parse(l) as FileLine);
+    .map((l) => JSON.parse(l) as unknown[]);
 }

@@ -2,9 +2,9 @@ import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { open, type Schema } from "./db.js";
-import { applyPatch } from "./patch.js";
-import { copy, lines, tmp } from "./testing.js";
+import { open, type Schema } from "./db.ts";
+import { applyPatch } from "./patch.ts";
+import { copy, lines, tmp } from "./testing.ts";
 
 type Post = { title: string; views: number; tags: string[]; draft?: boolean };
 type Data = { posts: Record<string, Post>; list: Post[]; log: string[] };
@@ -14,12 +14,12 @@ const init = (): Data => ({ posts: { a: post("a", 1) }, list: [], log: [] });
 
 // What opening the file again would give
 function replay(file: string): unknown {
-  return lines(file).reduce<unknown>((doc, line) => applyPatch(doc, line.ops), undefined);
+  return lines(file).reduce<unknown>((doc, line) => applyPatch(doc, line), undefined);
 }
 
 await test("update changes data with plain JavaScript, as one line of the file", () => {
   const file = tmp();
-  const db = open(file, init(), { autoCompact: false });
+  const db = open(file, init());
   db.update((draft) => {
     const a = draft.posts["a"] as Post;
     a.views++;
@@ -29,13 +29,12 @@ await test("update changes data with plain JavaScript, as one line of the file",
     draft.log.push("added b");
   });
 
-  equal(db.version, 2);
   deepEqual(db.data, {
     posts: { a: post("a", 2), b: post("b") },
     list: [],
     log: ["added b"],
   });
-  deepEqual(lines(file)[1]?.ops, [
+  deepEqual(lines(file)[1], [
     { op: "replace", path: "/posts/a/views", value: 2 },
     { op: "add", path: "/posts/a/draft", value: true },
     { op: "remove", path: "/posts/a/draft" },
@@ -52,8 +51,8 @@ await test("update changes data with plain JavaScript, as one line of the file",
 
 await test("update records array methods", () => {
   const file = tmp();
-  const db = open(file, init(), { autoCompact: false });
-  const last = (): unknown[] | undefined => lines(file).at(-1)?.ops;
+  const db = open(file, init());
+  const last = (): unknown[] | undefined => lines(file).at(-1);
 
   db.update(({ log }) => {
     equal(log.push("a", "b", "c"), 3);
@@ -112,14 +111,14 @@ await test("update records array methods", () => {
     );
     deepEqual(log.slice().reverse(), ["end", "A"]);
   });
-  equal(db.version, 4, "nothing changed, nothing written");
+  equal(lines(file).length, 4, "nothing changed, nothing written");
   deepEqual(replay(file), copy(db.data));
   db.close();
 });
 
 await test("update follows an array item that moved", () => {
   const file = tmp();
-  const db = open(file, init(), { autoCompact: false });
+  const db = open(file, init());
   db.update(({ list }) => void list.push(post("one"), post("two"), post("three")));
   db.update(({ list }) => {
     const two = list[1] as Post;
@@ -129,7 +128,7 @@ await test("update follows an array item that moved", () => {
     list.reverse();
     three.tags.push("first");
   });
-  deepEqual(lines(file).at(-1)?.ops.slice(1), [
+  deepEqual(lines(file).at(-1)?.slice(1), [
     { op: "replace", path: "/list/0/views", value: 2 },
     { op: "replace", path: "/list", value: [post("three"), post("two", 2)] },
     { op: "add", path: "/list/0/tags/0", value: "first" },
@@ -169,7 +168,6 @@ await test("a failed update changes neither the file nor data", () => {
     deepEqual(readFileSync(file), before);
     equal(db.data, data);
     deepEqual(db.data, content);
-    equal(db.version, 2);
   };
 
   throws(
@@ -265,13 +263,13 @@ await test("a failed update changes neither the file nor data", () => {
   unchanged();
 
   db.update(({ log }) => void log.push("still works"));
-  equal(db.version, 3);
+  equal(db.data.log.at(-1), "still works");
   db.close();
 });
 
 await test("update puts copies in the state", () => {
   const file = tmp();
-  const db = open<Record<string, unknown>>(file, {}, { autoCompact: false });
+  const db = open<Record<string, unknown>>(file, {});
   const mine = { at: new Date(0), gone: undefined, n: 1 };
   db.update((draft) => {
     draft["x"] = mine;
@@ -316,13 +314,12 @@ await test("update works in memory and on a root that is an array", () => {
     draft.sort();
   });
   deepEqual(db.data, ["a", "b"]);
-  equal(db.version, 2);
   db.close();
 
   const file = tmp();
-  const list = open<number[]>(file, [3, 1, 2], { autoCompact: false });
+  const list = open<number[]>(file, [3, 1, 2]);
   list.update((draft) => void draft.sort((a, b) => a - b));
-  deepEqual(lines(file)[1]?.ops, [{ op: "replace", path: "", value: [1, 2, 3] }]);
+  deepEqual(lines(file)[1], [{ op: "replace", path: "", value: [1, 2, 3] }]);
   deepEqual(replay(file), [1, 2, 3]);
   list.close();
 });
@@ -383,7 +380,7 @@ await test("update behaves like plain JavaScript, and the file replays to memory
   }
 
   const file = tmp();
-  const db = open(file, init(), { autoCompact: false });
+  const db = open(file, init());
   let model = init();
   for (let i = 0; i < 400; i++) {
     const changes = Array.from({ length: 1 + rnd(4) }, change);
@@ -408,7 +405,6 @@ await test("update behaves like plain JavaScript, and the file replays to memory
     if (i % 20 === 0) deepEqual(replay(file), model, `replay ${i}`);
   }
   deepEqual(replay(file), model);
-  ok(db.version > 200);
   db.close();
 
   const again = open(file, init());

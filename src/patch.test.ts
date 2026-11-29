@@ -1,7 +1,7 @@
 import { deepEqual, equal, throws } from "node:assert/strict";
 import test from "node:test";
 
-import { applyPatch } from "./patch.js";
+import { applyPatch } from "./patch.ts";
 
 // RFC 6902, Appendix A, for the operations the file uses
 const rfc: [name: string, doc: unknown, ops: unknown[], expected: unknown][] = [

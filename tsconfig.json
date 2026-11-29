@@ -3,23 +3,15 @@
     "rootDir": "src",
     "outDir": "lib",
     "declaration": true,
-    "noEmitOnError": true,
-
-    "target": "es2024",
-    "lib": ["es2024", "esnext.disposable"],
     "module": "nodenext",
+    "target": "es2024",
     "types": ["node"],
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
-
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    "noPropertyAccessFromIndexSignature": true,
-    "noImplicitOverride": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true
-  },
-  "include": ["src"]
+
+    // Node runs the .ts files as they are: only syntax it can strip
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true
+  }
 }

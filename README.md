@@ -24,8 +24,9 @@ db.update((draft) => {
 
 ```js
 // db.jsonl, one line per update
-{"v":1,"ts":"…","ops":[{"op":"replace","path":"","value":{"posts":{}}}]}
-{"v":2,"ts":"…","ops":[{"op":"add","path":"/posts/1","value":{"title":"lowdb is awesome","views":100}}]}
+[{ op: "replace", path: "", value: { posts: {} } }][
+  { op: "add", path: "/posts/1", value: { title: "lowdb is awesome", views: 100 } }
+];
 ```
 
 Read it with plain JavaScript
@@ -82,7 +83,7 @@ An agent can write a JSON database in minutes. What takes time is choosing: the 
 - **Typed**: the draft has the type of the data, so a typo is a compile error.
 - **Read-only data**: changing `db.data` outside `update` throws, it is never lost silently.
 - **All or nothing**: if an update throws or fails the schema, the file and `db.data` are unchanged.
-- **Errors say what to do**: code written for lowdb 7 (`db.read()`, `db.write()`, `db.data.x = 1`) throws with the fix in the message.
+- **Errors say what to do**: changing `db.data`, an `async` update or a file opened twice throws with the fix in the message.
 - **Synchronous**: no `await`, no race between two writes.
 - **Fast**: an update takes microseconds, whatever the size of the data.
 - **Easy to test**: `open(':memory:', init)` writes no file.
@@ -120,6 +121,7 @@ The file is a log. An update appends one line of [JSON Patch](https://datatracke
 
 - an update takes microseconds, whatever the size of the data
 - a crash cannot damage what is already written
+- a power cut can lose the last updates, never what came before
 
 The log is rewritten as a single line when it grows too large, and when the db is closed or the process exits.
 
@@ -129,7 +131,7 @@ db.close();
 
 ```js
 // db.jsonl
-{"v":2,"ts":"…","ops":[{"op":"replace","path":"","value":{"posts":{"1":{"title":"lowdb is awesome","views":100}}}}]}
+[{ op: "replace", path: "", value: { posts: { 1: { title: "lowdb is awesome", views: 100 } } } }];
 ```
 
 To start from an existing JSON file
@@ -159,25 +161,6 @@ db.update((draft) => {
   draft.posts[1].views = -1;
 });
 // Error: lowdb: update rejected, the result does not match the schema: /posts/1/views: Too small: expected number to be >=0
-```
-
-## Options
-
-```js
-const db = open(
-  "db.jsonl",
-  { posts: {} },
-  {
-    schema,
-
-    // When written lines are forced to the disk
-    // false (default), 'everysec' or true
-    fsync: "everysec",
-
-    // Set to false to never rewrite the log as a single line
-    autoCompact: true,
-  },
-);
 ```
 
 ## Tests

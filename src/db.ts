@@ -1,18 +1,19 @@
+// Disposable and Symbol.dispose, for projects that use the package without
+// them in their own "lib"
+/// <reference lib="esnext.disposable" preserve="true" />
 import path from "node:path";
 
-import { op, record } from "./draft.js";
-import { Log } from "./log.js";
-import { applyPatch } from "./patch.js";
-import { readonly } from "./readonly.js";
+import { op, record } from "./draft.ts";
+import { Log } from "./log.ts";
+import { applyPatch } from "./patch.ts";
+import { readonly } from "./readonly.ts";
 
-// File format: a log, one JSON object per line.
+// File format: a log, one JSON Patch (RFC 6902) per line.
 //
-//   {"v":1,"ts":"…","ops":[{"op":"replace","path":"","value":{…}}]}   snapshot
-//   {"v":2,"ts":"…","ops":[{"op":"add","path":"/tasks/t1","value":{…}}]}
+//   [{"op":"replace","path":"","value":{…}}]   snapshot
+//   [{"op":"add","path":"/tasks/t1","value":{…}}]
 //
 // - A line is one transaction: its ops are applied all or nothing.
-// - "v" increases by exactly 1 per line, so a missing, duplicated or foreign
-//   line is detected at open.
 // - The state is the fold of the lines. An update appends one line, so a crash
 //   can only damage the last line, and open() drops a damaged last line.
 // - Compaction replaces the file with a single line holding the state. It
@@ -37,25 +38,6 @@ type SchemaResult<T> =
 export interface Options<T> {
   /** Validates the whole state at open and before every update is written */
   schema?: Schema<T>;
-  /**
-   * When written lines are forced to the disk (default: false). Whatever the
-   * value, an update survives a crash of the process, and a power cut can only
-   * lose the most recent updates: earlier data is never damaged.
-   * false: never. A power cut loses what the OS had not written yet, which
-   * can be many seconds of updates.
-   * 'everysec': once a second, in the background, if something was written.
-   * A power cut loses at most about the last second. An update costs the same
-   * as with false.
-   * true: after every update. A power cut loses nothing, but each update blocks
-   * for milliseconds.
-   */
-  fsync?: boolean | "everysec";
-  /**
-   * Rewrite the log as a single line holding the state, when it grows past
-   * the size of that line and at close (default: true). With false, the file
-   * is only rewritten by compact(), and keeps every update until then.
-   */
-  autoCompact?: boolean;
 }
 
 export type DeepReadonly<T> = T extends (infer U)[]
@@ -90,30 +72,18 @@ function message(e: unknown): string {
 }
 
 // One line of the file. `ops` holds the JSON text of each operation.
-function fileLine(v: number, ops: string[]): string {
-  return `{"v":${v},"ts":"${new Date().toISOString()}","ops":[${ops.join(",")}]}\n`;
+function fileLine(ops: string[]): string {
+  return `[${ops.join(",")}]\n`;
 }
 
-interface Line {
-  v: number;
-  ops: unknown[];
-}
-
-function parseLine(text: string): Line {
-  const line = JSON.parse(text) as Partial<Line> | null;
-  if (typeof line !== "object" || line === null) {
-    throw new Error("not a JSON object");
-  }
-  if (!Number.isInteger(line.v) || (line.v as number) < 1) {
-    throw new Error('"v" must be a positive integer');
-  }
-  if (!Array.isArray(line.ops)) throw new Error('"ops" must be an array');
-  return line as Line;
+function parseLine(text: string): unknown[] {
+  const ops: unknown = JSON.parse(text);
+  if (!Array.isArray(ops)) throw new Error("not a JSON array");
+  return ops;
 }
 
 interface Replayed {
   doc: unknown;
-  version: number;
   /** Offset after the last good line, and whether that line lacks its "\n" */
   end: number;
   unterminated: boolean;
@@ -125,7 +95,6 @@ interface Replayed {
 // Throws "line N: reason" if the content is not a valid log.
 function replay(buf: Buffer): Replayed | undefined {
   let doc: unknown = undefined;
-  let version = 0;
   let lines = 0;
   let pos = 0;
   let end = 0;
@@ -144,9 +113,9 @@ function replay(buf: Buffer): Replayed | undefined {
     }
 
     const bad = (e: unknown): Error => new Error(`line ${n}: ${message(e)}`, { cause: e });
-    let line: Line;
+    let ops: unknown[];
     try {
-      line = parseLine(text);
+      ops = parseLine(text);
     } catch (e) {
       // An invalid last line with no "\n" is a write cut short by a crash:
       // it was never acknowledged, drop it
@@ -154,26 +123,18 @@ function replay(buf: Buffer): Replayed | undefined {
       throw bad(e);
     }
     try {
-      if (lines > 0 && line.v !== version + 1) {
-        throw new Error(
-          `expected "v":${version + 1}, found "v":${
-            line.v
-          } (two processes writing the same file, or a manual edit?)`,
-        );
-      }
-      doc = applyPatch(doc, line.ops);
+      doc = applyPatch(doc, ops);
     } catch (e) {
       throw bad(e);
     }
 
-    version = line.v;
     lines++;
     if (lines === 1) snapshotBytes = next;
     end = next;
     unterminated = nl === -1;
   }
 
-  return lines === 0 ? undefined : { doc, version, end, unterminated, snapshotBytes };
+  return lines === 0 ? undefined : { doc, end, unterminated, snapshotBytes };
 }
 
 export class Db<T = unknown> implements Disposable {
@@ -181,12 +142,10 @@ export class Db<T = unknown> implements Disposable {
   #log: Log | undefined;
   #name: string;
   #schema: Schema<T> | undefined;
-  #autoCompact: boolean;
   // Log size before retrying a compaction that failed
   #compactAfter = 0;
 
   #data: unknown = undefined;
-  #version = 0;
   #closed = false;
   // Inside the function given to update()
   #updating = false;
@@ -204,16 +163,9 @@ export class Db<T = unknown> implements Disposable {
         )}. To start from an existing JSON file: open('db.jsonl', JSON.parse(readFileSync('db.json', 'utf8')))`,
       );
     }
-    const fsync = options.fsync ?? false;
-    if (![false, true, "everysec"].includes(fsync)) {
-      throw new TypeError(
-        `lowdb: fsync must be false, true or 'everysec', got ${JSON.stringify(options.fsync)}`,
-      );
-    }
     this.#schema = options.schema;
-    this.#autoCompact = options.autoCompact ?? true;
 
-    this.#log = memory ? undefined : new Log(this.#name, fsync);
+    this.#log = memory ? undefined : new Log(this.#name);
     try {
       if (!this.#load()) this.#create(init);
     } catch (e) {
@@ -231,11 +183,6 @@ export class Db<T = unknown> implements Disposable {
    */
   get data(): DeepReadonly<T> {
     return readonly(this.#data) as DeepReadonly<T>;
-  }
-
-  /** Number of the last line written. Increases by 1 with every change. */
-  get version(): number {
-    return this.#version;
   }
 
   /**
@@ -271,7 +218,7 @@ export class Db<T = unknown> implements Disposable {
       }
       if (ops.length === 0) return;
       this.#validate(this.#data, "update rejected, the result does not match the schema");
-      this.#log?.append(fileLine(this.#version + 1, ops));
+      this.#log?.append(fileLine(ops));
     } catch (e) {
       // Not written: put memory back as it was
       recording.rollback();
@@ -281,7 +228,6 @@ export class Db<T = unknown> implements Disposable {
       this.#updating = false;
     }
 
-    this.#version++;
     this.#maybeCompact();
   }
 
@@ -297,7 +243,7 @@ export class Db<T = unknown> implements Disposable {
   /**
    * Releases the file. Every line is already written, so forgetting it loses
    * no data. If the file holds updates, it is first rewritten as a single
-   * line holding the state (unless autoCompact is false), so a closed file
+   * line holding the state, so a closed file
    * shows the data and nothing else. Called when the process exits, unless
    * it is killed.
    */
@@ -305,7 +251,7 @@ export class Db<T = unknown> implements Disposable {
     const log = this.#log;
     if (!this.#isClosed) {
       this.#assertOpen();
-      if (log && this.#autoCompact && log.size > log.snapshotBytes) {
+      if (log && log.size > log.snapshotBytes) {
         try {
           this.#snapshot();
         } catch {
@@ -377,7 +323,6 @@ export class Db<T = unknown> implements Disposable {
 
     this.#validate(replayed.doc, `${this.#name} does not match the schema`);
     this.#data = replayed.doc;
-    this.#version = replayed.version;
     log.resume(replayed.end, replayed.snapshotBytes, replayed.unterminated);
     return true;
   }
@@ -391,13 +336,12 @@ export class Db<T = unknown> implements Disposable {
     }
     this.#validate(data, "init does not match the schema");
     this.#data = data;
-    this.#version = 1;
     this.#snapshot();
   }
 
   #maybeCompact(): void {
     const log = this.#log;
-    if (log === undefined || !this.#autoCompact) return;
+    if (log === undefined) return;
     const logBytes = log.size - log.snapshotBytes;
     const threshold = Math.max(log.snapshotBytes, COMPACT_MIN_BYTES, this.#compactAfter);
     if (logBytes <= threshold) return;
@@ -415,20 +359,9 @@ export class Db<T = unknown> implements Disposable {
     const log = this.#log;
     if (log === undefined) return;
     const state = op("replace", "", JSON.stringify(this.#data));
-    log.replace(fileLine(this.#version, [state]));
+    log.replace(fileLine([state]));
     this.#compactAfter = 0;
   }
-}
-
-// Code written from memory of lowdb <= 7 must fail with the fix in the message
-for (const name of ["read", "write"]) {
-  Object.defineProperty(Db.prototype, name, {
-    value() {
-      throw new Error(
-        `lowdb: db.${name}() no longer exists. The file is loaded by open(), and every change is written by db.update((draft) => { draft.key = value }).`,
-      );
-    },
-  });
 }
 
 /**

@@ -6,8 +6,8 @@
 // is exactly what replaying the operations gives, it shares nothing with the
 // caller's objects, and no object is in the state twice.
 
-import { type Container, escape, isContainer, isIndex } from "./pointer.js";
-import { readonly } from "./readonly.js";
+import { type Container, escape, isContainer, isIndex } from "./pointer.ts";
+import { readonly } from "./readonly.ts";
 
 interface Node {
   target: Container;

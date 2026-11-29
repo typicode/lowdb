@@ -14,16 +14,9 @@
     "jsonl",
     "local"
   ],
-  "homepage": "https://github.com/typicode/lowdb#readme",
-  "bugs": {
-    "url": "https://github.com/typicode/lowdb/issues"
-  },
   "license": "MIT",
   "author": "Typicode <typicode@gmail.com>",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/typicode/lowdb.git"
-  },
+  "repository": "typicode/lowdb",
   "funding": "https://github.com/sponsors/typicode",
   "files": [
     "lib",
@@ -31,21 +24,10 @@
     "!lib/testing.*"
   ],
   "type": "module",
-  "types": "./lib/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./lib/index.d.ts",
-      "default": "./lib/index.js"
-    }
-  },
+  "exports": "./lib/index.js",
   "scripts": {
-    "test": "node --import tsx/esm --test src/*.test.ts",
-    "lint": "oxlint --type-aware --deny-warnings",
-    "fmt": "oxfmt",
-    "check": "npm run lint && oxfmt --check && tsc --noEmit && npm test",
-    "build": "node -e \"fs.rmSync('lib', { recursive: true, force: true })\" && tsc",
-    "prepublishOnly": "npm run build",
-    "postversion": "git push --follow-tags && npm publish",
+    "test": "node --test \"src/*.test.ts\"",
+    "check": "oxlint --deny-warnings && oxfmt --check && tsc --noEmit && npm test",
     "prepare": "husky"
   },
   "devDependencies": {
@@ -53,8 +35,6 @@
     "husky": "^9.1.7",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.94.0",
-    "oxlint-tsgolint": "^7.0.2008",
-    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
   "engines": {

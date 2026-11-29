@@ -2,7 +2,7 @@
 // operations that db.update writes, "add", "remove" and "replace". The
 // document is changed in place.
 
-import { type Container, isContainer, isIndex, unescape } from "./pointer.js";
+import { type Container, isContainer, isIndex, unescape } from "./pointer.ts";
 
 function show(value: unknown, max = 80): string {
   const str = value === undefined ? "undefined" : JSON.stringify(value);
