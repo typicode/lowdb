@@ -2,24 +2,24 @@
 
 > Small JSON database for Node 🦉
 >
-> Built on standards: JSONL, Standard Schema, JSON Patch, Proxies.
+> The design decisions, already made.
 >
-> A file you can read, writes you can trust.
+> Built on standards: JSONL, Standard Schema, JSON Patch, Proxies.
 
 Open or create `db.jsonl`
 
 ```js
-import { open } from 'lowdb'
+import { open } from "lowdb";
 
-const db = open('db.jsonl', { posts: {} })
+const db = open("db.jsonl", { posts: {} });
 ```
 
 Change it
 
 ```js
 db.update((draft) => {
-  draft.posts[1] = { title: 'lowdb is awesome', views: 100 }
-})
+  draft.posts[1] = { title: "lowdb is awesome", views: 100 };
+});
 ```
 
 ```js
@@ -31,16 +31,16 @@ db.update((draft) => {
 Read it with plain JavaScript
 
 ```js
-const { posts } = db.data
+const { posts } = db.data;
 
-posts[1].title // 'lowdb is awesome'
-Object.values(posts).filter((post) => post.views > 50)
+posts[1].title; // 'lowdb is awesome'
+Object.values(posts).filter((post) => post.views > 50);
 ```
 
 It is read-only
 
 ```js
-posts[1].views = 0 // TypeError: lowdb: db.data is read-only
+posts[1].views = 0; // TypeError: lowdb: db.data is read-only
 ```
 
 No `await`, no `write()`. When `update` returns, the change is in the file.
@@ -75,7 +75,7 @@ npm install lowdb
 
 ## For agents
 
-lowdb 8 is made for code written by agents.
+An agent can write a JSON database in minutes. What takes time is choosing: the file format, what a crash can damage, how a write is made, what happens when it fails. lowdb is those choices, made, tested and measured.
 
 - **One way to write**: `db.update((draft) => { ... })`. There is no `write()` to forget.
 - **Plain JavaScript**: change the draft like any object, read `db.data` like any object. Nothing to learn.
@@ -93,11 +93,11 @@ lowdb 8 is made for code written by agents.
 
 ```js
 db.update((draft) => {
-  draft.posts[1].views++
-  draft.tags = ['news']
-  draft.tags.push('db')
-  delete draft.posts[1]
-})
+  draft.posts[1].views++;
+  draft.tags = ["news"];
+  draft.tags.push("db");
+  delete draft.posts[1];
+});
 ```
 
 It is all or nothing. If the function throws, nothing is written and `db.data` is unchanged.
@@ -105,13 +105,13 @@ It is all or nothing. If the function throws, nothing is written and `db.data` i
 With TypeScript, the draft has the type of the data
 
 ```ts
-type Data = { posts: Record<string, { title: string; views: number }> }
+type Data = { posts: Record<string, { title: string; views: number }> };
 
-const db = open<Data>('db.jsonl', { posts: {} })
+const db = open<Data>("db.jsonl", { posts: {} });
 
 db.update((draft) => {
-  draft.posts[1].veiws++ // Property 'veiws' does not exist
-})
+  draft.posts[1].veiws++; // Property 'veiws' does not exist
+});
 ```
 
 ## The file
@@ -124,7 +124,7 @@ The file is a log. An update appends one line of [JSON Patch](https://datatracke
 The log is rewritten as a single line when it grows too large, and when the db is closed or the process exits.
 
 ```js
-db.close()
+db.close();
 ```
 
 ```js
@@ -135,9 +135,9 @@ db.close()
 To start from an existing JSON file
 
 ```js
-import { readFileSync } from 'node:fs'
+import { readFileSync } from "node:fs";
 
-const db = open('db.jsonl', JSON.parse(readFileSync('db.json', 'utf8')))
+const db = open("db.jsonl", JSON.parse(readFileSync("db.json", "utf8")));
 ```
 
 ## Schema
@@ -145,35 +145,39 @@ const db = open('db.jsonl', JSON.parse(readFileSync('db.json', 'utf8')))
 Pass a schema from Zod, Valibot, ArkType or any [Standard Schema](https://standardschema.dev) library. It is checked before every write, and gives `db.data` its type.
 
 ```js
-import { z } from 'zod'
+import { z } from "zod";
 
 const schema = z
   .object({
     posts: z.record(z.string(), z.object({ title: z.string(), views: z.number().min(0) })),
   })
-  .strict()
+  .strict();
 
-const db = open('db.jsonl', { posts: {} }, { schema })
+const db = open("db.jsonl", { posts: {} }, { schema });
 
 db.update((draft) => {
-  draft.posts[1].views = -1
-})
+  draft.posts[1].views = -1;
+});
 // Error: lowdb: update rejected, the result does not match the schema: /posts/1/views: Too small: expected number to be >=0
 ```
 
 ## Options
 
 ```js
-const db = open('db.jsonl', { posts: {} }, {
-  schema,
+const db = open(
+  "db.jsonl",
+  { posts: {} },
+  {
+    schema,
 
-  // When written lines are forced to the disk
-  // false (default), 'everysec' or true
-  fsync: 'everysec',
+    // When written lines are forced to the disk
+    // false (default), 'everysec' or true
+    fsync: "everysec",
 
-  // Set to false to never rewrite the log as a single line
-  autoCompact: true,
-})
+    // Set to false to never rewrite the log as a single line
+    autoCompact: true,
+  },
+);
 ```
 
 ## Tests
@@ -181,30 +185,30 @@ const db = open('db.jsonl', { posts: {} }, {
 Use `:memory:` to write no file
 
 ```js
-test('adds a post', () => {
-  const db = open(':memory:', { posts: {} })
+test("adds a post", () => {
+  const db = open(":memory:", { posts: {} });
   db.update((draft) => {
-    draft.posts[1] = { title: 'hello', views: 0 }
-  })
-})
+    draft.posts[1] = { title: "hello", views: 0 };
+  });
+});
 ```
 
 A file can be open only once. Close it, or let `using` do it.
 
 ```js
-using db = open('test.jsonl', { posts: {} })
+using db = open("test.jsonl", { posts: {} });
 ```
 
 ## From v7 to v8
 
 ```js
 // v7
-const db = await JSONFilePreset('db.json', { posts: [] })
-await db.update(({ posts }) => posts.push(post))
+const db = await JSONFilePreset("db.json", { posts: [] });
+await db.update(({ posts }) => posts.push(post));
 
 // v8
-const db = open('db.jsonl', { posts: [] })
-db.update(({ posts }) => posts.push(post))
+const db = open("db.jsonl", { posts: [] });
+db.update(({ posts }) => posts.push(post));
 ```
 
 What v8 does better:

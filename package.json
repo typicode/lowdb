@@ -1,85 +1,63 @@
 {
   "name": "lowdb",
   "version": "8.0.0",
-  "description": "Tiny local JSON database for Node, Electron and the browser",
+  "description": "Small JSON database for Node",
   "keywords": [
+    "JSON",
     "database",
     "db",
     "electron",
     "embed",
     "embedded",
+    "esm",
     "flat",
-    "JSON",
-    "local",
-    "localStorage",
-    "sessionStorage",
-    "browser",
-    "esm"
+    "jsonl",
+    "local"
   ],
   "homepage": "https://github.com/typicode/lowdb#readme",
   "bugs": {
     "url": "https://github.com/typicode/lowdb/issues"
   },
+  "license": "MIT",
+  "author": "Typicode <typicode@gmail.com>",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/typicode/lowdb.git"
   },
   "funding": "https://github.com/sponsors/typicode",
-  "license": "MIT",
-  "author": "Typicode <typicode@gmail.com>",
-  "type": "module",
-  "exports": {
-    ".": "./lib/index.js",
-    "./node": "./lib/node.js",
-    "./browser": "./lib/browser.js"
-  },
-  "types": "./lib",
-  "typesVersions": {
-    "*": {
-      "node": [
-        "lib/node.d.ts"
-      ],
-      "browser": [
-        "lib/browser.d.ts"
-      ]
-    }
-  },
   "files": [
     "lib",
-    "!lib/examples/**/*",
-    "!lib/**/*.test.*"
+    "!lib/**/*.test.*",
+    "!lib/testing.*"
   ],
+  "type": "module",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
   "scripts": {
-    "test": "node --import tsx/esm --test src/**/*.test.ts src/**/**/*.test.ts",
-    "lint": "eslint src --ext .ts --ignore-path .gitignore",
-    "build": "del-cli lib && tsc",
+    "test": "node --import tsx/esm --test src/*.test.ts",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "fmt": "oxfmt",
+    "check": "npm run lint && oxfmt --check && tsc --noEmit && npm test",
+    "build": "node -e \"fs.rmSync('lib', { recursive: true, force: true })\" && tsc",
     "prepublishOnly": "npm run build",
     "postversion": "git push --follow-tags && npm publish",
-    "prepare": "husky install"
-  },
-  "dependencies": {
-    "steno": "^4.0.2"
+    "prepare": "husky"
   },
   "devDependencies": {
-    "@commitlint/cli": "^18.4.3",
-    "@commitlint/config-conventional": "^18.4.3",
-    "@commitlint/prompt-cli": "^18.4.3",
-    "@sindresorhus/tsconfig": "^5.0.0",
-    "@types/express": "^4.17.21",
-    "@types/lodash": "^4.14.202",
-    "@types/node": "^20.10.5",
-    "@typicode/eslint-config": "^1.2.0",
-    "del-cli": "^5.1.0",
-    "eslint": "^8.56.0",
-    "express-async-handler": "^1.2.0",
-    "husky": "^8.0.3",
-    "lodash": "^4.17.21",
-    "tempy": "^3.1.0",
-    "ts-node": "^10.9.2",
-    "tsx": "^4.7.0",
-    "typescript": "^5.3.3"
+    "@types/node": "^26.6.6",
+    "husky": "^9.1.7",
+    "oxfmt": "^0.79.0",
+    "oxlint": "^1.94.0",
+    "oxlint-tsgolint": "^7.0.2008",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   }
 }
