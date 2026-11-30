@@ -13,12 +13,18 @@
 >
 > Built on standards: JSONL, Standard Schema, JSON Patch, Proxies.
 
-Open or create `db.jsonl`
+Describe the data with any [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType…), then open or create `db.jsonl`
 
 ```js
 import { open } from "lowdb";
+import { z } from "zod";
 
-const db = open("db.jsonl", { posts: {} });
+const schema = z.object({
+  posts: z.record(z.string(), z.object({ title: z.string(), views: z.number() })),
+});
+
+// { posts: {} } is the initial data, used if the file does not exist
+const db = open("db.jsonl", { posts: {} }, { schema });
 ```
 
 Change it
@@ -29,12 +35,8 @@ db.update((draft) => {
 });
 ```
 
-```js
-// db.jsonl, one line per update
-[{ op: "replace", path: "", value: { posts: {} } }][
-  { op: "add", path: "/posts/1", value: { title: "lowdb is awesome", views: 100 } }
-];
-```
+> [!NOTE]
+> The update is appended to `db.jsonl` as one line of [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902): `[{"op":"add","path":"/posts/1","value":{…}}]`
 
 Read it with plain JavaScript
 
@@ -45,7 +47,7 @@ posts[1].title; // 'lowdb is awesome'
 Object.values(posts).filter((post) => post.views > 50);
 ```
 
-It is read-only
+`db.data` is read-only, so it is safe to pass around: only `db.update` can change it
 
 ```js
 posts[1].views = 0; // TypeError: lowdb: db.data is read-only
@@ -136,9 +138,8 @@ The log is rewritten as a single line when it grows too large, and when the db i
 db.close();
 ```
 
-```js
-// db.jsonl
-[{ op: "replace", path: "", value: { posts: { 1: { title: "lowdb is awesome", views: 100 } } } }];
+```jsonl
+[{"op":"replace","path":"","value":{"posts":{"1":{"title":"lowdb is awesome","views":100}}}}]
 ```
 
 To start from an existing JSON file
@@ -151,7 +152,7 @@ const db = open("db.jsonl", JSON.parse(readFileSync("db.json", "utf8")));
 
 ## Schema
 
-Pass a schema from Zod, Valibot, ArkType or any [Standard Schema](https://standardschema.dev) library. It is checked before every write, and gives `db.data` its type.
+The schema is optional. It is checked at open and before every write, and gives `db.data` and the draft their type.
 
 ```js
 import { z } from "zod";
