@@ -1,5 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { temporaryFile } from 'tempy'
 
@@ -46,3 +47,16 @@ await test('RaceCondition', async () => {
 
   equal(await file.read(), String(i - 1))
 })
+
+for (const name of ['data.txt', 'data with spaces.txt', 'données #1%.txt']) {
+  await test(`TextFileSync file URL: ${name}`, () => {
+    const filename = pathToFileURL(temporaryFile({ name }))
+    const file = new TextFileSync(filename)
+
+    equal(file.read(), null)
+    file.write('first')
+    equal(file.read(), 'first')
+    file.write('second')
+    equal(file.read(), 'second')
+  })
+}

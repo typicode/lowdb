@@ -1,6 +1,7 @@
 import { PathLike, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { Writer } from 'steno'
 
@@ -41,7 +42,8 @@ export class TextFileSync implements SyncAdapter<string> {
 
   constructor(filename: PathLike) {
     this.#filename = filename
-    const f = filename.toString()
+    const f =
+      filename instanceof URL ? fileURLToPath(filename) : filename.toString()
     this.#tempFilename = path.join(path.dirname(f), `.${path.basename(f)}.tmp`)
   }
 
