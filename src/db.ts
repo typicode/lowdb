@@ -5,49 +5,13 @@ import path from "node:path";
 
 import { record } from "./draft.ts";
 import { Log } from "./log.ts";
-import { applyPatch } from "./patch.ts";
-import { readonly } from "./readonly.ts";
+import { assertData, replay } from "./patch.ts";
+import type { Container } from "./pointer.ts";
+import { type DeepReadonly, readonly } from "./readonly.ts";
 
-// File format: the data on the first line, then one JSON Patch (RFC 6902) per
-// update.
-//
-//   {"tasks":{}}                                     the data
-//   [{"op":"add","path":"/tasks/t1","value":{…}}]    an update
-//
-// - An update line is one transaction: its ops are applied all or nothing.
-// - The state is the fold of the lines. An update appends one line, so a crash
-//   can only damage the last line, and open() drops a damaged last line.
-// - Compaction replaces the file with a single line: the data. It
-//   happens when the log outgrows the state, and at close.
-
-/** Standard Schema (https://standardschema.dev): zod, valibot, arktype… */
-export interface Schema<T = unknown> {
-  readonly "~standard": {
-    readonly validate: (value: unknown) => SchemaResult<T> | Promise<SchemaResult<T>>;
-  };
-}
-
-type SchemaResult<T> =
-  | { readonly value: T; readonly issues?: undefined }
-  | {
-      readonly issues: ReadonlyArray<{
-        readonly message: string;
-        readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
-      }>;
-    };
-
-export interface Options<T> {
-  /** The data to create the file with, when it does not exist */
-  init: T;
-  /** Validates the whole state at open and before every update is written */
-  schema?: Schema<T>;
-}
-
-export type DeepReadonly<T> = T extends (infer U)[]
-  ? ReadonlyArray<DeepReadonly<U>>
-  : T extends object
-    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
-    : T;
+// The db: draft.ts writes the lines of the file, patch.ts reads them, log.ts
+// holds the file. Compaction replaces the file with a single line, the data,
+// when the log outgrows it and at close.
 
 // Below this many bytes of updates, compacting is not worth an fsync + rename
 const COMPACT_MIN_BYTES = 1024 * 1024;
@@ -79,73 +43,10 @@ function fileLine(ops: string[]): string {
   return `[${ops.join(",")}]\n`;
 }
 
-function parseLine(text: string): unknown[] {
-  const ops: unknown = JSON.parse(text);
-  if (!Array.isArray(ops)) throw new Error("not a JSON array");
-  return ops;
-}
-
-interface Replayed {
-  doc: unknown;
-  /** Offset after the last good line, and whether that line lacks its "\n" */
-  end: number;
-  unterminated: boolean;
-  /** Bytes of the first line */
-  snapshotBytes: number;
-}
-
-// The state that the content of a file gives, or undefined if it has no line.
-// Throws "line N: reason" if the content is not a valid log.
-function replay(buf: Buffer): Replayed | undefined {
-  let doc: unknown = undefined;
-  let lines = 0;
-  let pos = 0;
-  let end = 0;
-  let unterminated = false;
-  let snapshotBytes = 0;
-
-  for (let n = 1; pos < buf.length; n++) {
-    const nl = buf.indexOf(10, pos);
-    const next = nl === -1 ? buf.length : nl + 1;
-    const text = buf.toString("utf8", pos, nl === -1 ? buf.length : nl);
-    pos = next;
-
-    if (text.trim() === "") {
-      if (nl !== -1) end = next;
-      continue;
-    }
-
-    const bad = (e: unknown): Error => new Error(`line ${n}: ${message(e)}`, { cause: e });
-    let parsed: unknown;
-    try {
-      // The first line is the data, the others are patches
-      parsed = lines === 0 ? JSON.parse(text) : parseLine(text);
-    } catch (e) {
-      // An invalid last line with no "\n" is a write cut short by a crash:
-      // it was never acknowledged, drop it
-      if (nl === -1 && lines > 0) break;
-      throw bad(e);
-    }
-    try {
-      doc = lines === 0 ? parsed : applyPatch(doc, parsed as unknown[]);
-    } catch (e) {
-      throw bad(e);
-    }
-
-    lines++;
-    if (lines === 1) snapshotBytes = next;
-    end = next;
-    unterminated = nl === -1;
-  }
-
-  return lines === 0 ? undefined : { doc, end, unterminated, snapshotBytes };
-}
-
 export class Db<T = unknown> implements Disposable {
   // Where the lines go: nowhere for a db in memory
   #log: Log | undefined;
   #name: string;
-  #schema: Schema<T> | undefined;
   // Log size before retrying a compaction that failed
   #compactAfter = 0;
 
@@ -154,29 +55,24 @@ export class Db<T = unknown> implements Disposable {
   // Inside the function given to update()
   #updating = false;
 
-  /** Use `open(file, { init, schema })` */
-  constructor(file: string, options: Options<T>) {
+  /** Use `open(file, init)` */
+  constructor(file: string, init: T) {
     const memory = file === MEMORY;
-    this.#name = memory ? file : path.resolve(file);
 
     // The file is a log, not a JSON document: do not let it be named like one
     if (!memory && path.extname(file).toLowerCase() !== ".jsonl") {
       throw new TypeError(
         `lowdb: the file name must end with .jsonl, got ${JSON.stringify(
           path.basename(file),
-        )}. To start from an existing JSON file: open('db.jsonl', { init: JSON.parse(readFileSync('db.json', 'utf8')) })`,
+        )}. To start from an existing JSON file: open('db.jsonl', JSON.parse(readFileSync('db.json', 'utf8')))`,
       );
     }
-    if (typeof options !== "object" || options === null || !("init" in options)) {
-      throw new TypeError(
-        "lowdb: open(file, { init }) needs init, the data to create the file with, e.g. open('db.jsonl', { init: { posts: [] } })",
-      );
-    }
-    this.#schema = options.schema;
 
-    this.#log = memory ? undefined : new Log(this.#name);
+    this.#log = memory ? undefined : new Log(path.resolve(file));
+    // One name in every message: the file as it is on disk
+    this.#name = this.#log?.file ?? file;
     try {
-      if (!this.#load()) this.#create(options.init);
+      if (!this.#load()) this.#create(init);
     } catch (e) {
       this.#log?.close();
       throw e;
@@ -197,8 +93,8 @@ export class Db<T = unknown> implements Disposable {
   /**
    * Changes the state with ordinary JavaScript: `fn` receives a draft of
    * `data` and changes it like any object. The changes are appended to the
-   * file as one line. All or nothing: if `fn` throws, or the result does not
-   * match the schema, it throws and neither the file nor `data` changes.
+   * file as one line. All or nothing: if `fn` throws, neither the file nor
+   * `data` changes.
    * When it returns, the line is written. `fn` must be synchronous.
    *
    * @example
@@ -209,24 +105,20 @@ export class Db<T = unknown> implements Disposable {
    */
   update(fn: (draft: T) => void): void {
     this.#assertOpen();
-    if (typeof fn !== "function") {
-      throw new TypeError(
-        "lowdb: update(fn) expects a function, e.g. db.update((draft) => { draft.key = 1 })",
-      );
-    }
 
-    const recording = record(this.#data as T);
+    const recording = record<T>(this.#data as Container);
     const ops = recording.ops;
     this.#updating = true;
     try {
       const result: unknown = fn(recording.draft);
       if (result instanceof Promise) {
+        // What it does after an await fails on the dead draft: this error says it all
+        result.catch(() => undefined);
         throw new TypeError(
           "lowdb: update(fn) expects a synchronous function: do the async work first, then call db.update",
         );
       }
       if (ops.length === 0) return;
-      this.#validate(this.#data, "update rejected, the result does not match the schema");
       this.#log?.append(fileLine(ops));
     } catch (e) {
       // Not written: put memory back as it was
@@ -238,15 +130,6 @@ export class Db<T = unknown> implements Disposable {
     }
 
     this.#maybeCompact();
-  }
-
-  /**
-   * Rewrites the file as a single snapshot line. Happens automatically, so
-   * there is normally no need to call it. Drops the history of updates.
-   */
-  compact(): void {
-    this.#assertOpen();
-    this.#snapshot();
   }
 
   /**
@@ -285,7 +168,7 @@ export class Db<T = unknown> implements Disposable {
   #assertOpen(): void {
     if (this.#updating) {
       throw new Error(
-        "lowdb: the db cannot be changed, compacted or closed inside db.update(…): change the draft instead",
+        "lowdb: the db cannot be changed or closed inside db.update(…): change the draft instead",
       );
     }
     if (this.#isClosed) {
@@ -295,20 +178,6 @@ export class Db<T = unknown> implements Disposable {
         } is closed. If it was opened with \`using db = open(…)\`, it was closed at the end of that block (or of the module); use \`const db = open(…)\` for a db that lives as long as the process.`,
       );
     }
-  }
-
-  #validate(data: unknown, context: string): void {
-    if (this.#schema === undefined) return;
-    const result = this.#schema["~standard"].validate(data);
-    if (result instanceof Promise) {
-      throw new TypeError("lowdb: schema must validate synchronously");
-    }
-    if (result.issues === undefined) return;
-    const issues = result.issues.map((issue) => {
-      const keys = (issue.path ?? []).map((s) => String(typeof s === "object" ? s.key : s));
-      return `${keys.length ? `/${keys.join("/")}: ` : ""}${issue.message}`;
-    });
-    throw new Error(`lowdb: ${context}: ${issues.join("; ")}`);
   }
 
   // Reads and replays the file. Returns false if there is nothing to load.
@@ -330,7 +199,6 @@ export class Db<T = unknown> implements Disposable {
     }
     if (replayed === undefined) return false;
 
-    this.#validate(replayed.doc, `${this.#name} does not match the schema`);
     this.#data = replayed.doc;
     log.resume(replayed.end, replayed.snapshotBytes, replayed.unterminated);
     return true;
@@ -339,11 +207,14 @@ export class Db<T = unknown> implements Disposable {
   #create(init: T): void {
     let data: unknown;
     try {
-      data = JSON.parse(JSON.stringify(init));
+      const json = JSON.stringify(init);
+      // Missing: reported below, as data that is not an object
+      data = json === undefined ? undefined : JSON.parse(json);
     } catch (e) {
-      throw new TypeError(`lowdb: init is not JSON-serializable: ${message(e)}`, { cause: e });
+      throw new TypeError(`lowdb: init is not JSON: ${message(e)}`, { cause: e });
     }
-    this.#validate(data, "init does not match the schema");
+    // Never write a file that open() would refuse
+    assertData(data, "lowdb: init");
     this.#data = data;
     this.#snapshot();
   }
@@ -373,19 +244,22 @@ export class Db<T = unknown> implements Disposable {
 }
 
 /**
- * Opens a JSONL database, creating it with `init` if the file does not exist,
- * and checking it with `schema` (optional).
- * Synchronous. One process, and one open() per file. The file name must end
+ * Opens a JSONL database, creating it with `init` if the file does not exist.
+ * The data is an object. Synchronous. One process, and one open() per file. The file name must end
  * with `.jsonl`. Pass ':memory:' instead of a file name to write no file, in
  * tests for instance: everything else behaves the same.
  *
  * @example
- * const db = open('db.jsonl', { init: { posts: [] } })
+ * type Data = { posts: { title: string }[] }
+ * const db = open<Data>('db.jsonl', { posts: [] })
  * db.update((draft) => {
  *   draft.posts.push({ title: 'Write docs' })
  * })
  * db.data.posts[0].title // 'Write docs'
  */
-export function open<T>(file: string, options: Options<T>): Db<T> {
-  return new Db(file, options);
+export function open<T extends object & { [Symbol.iterator]?: never }>(
+  file: string,
+  init: T,
+): Db<T> {
+  return new Db(file, init);
 }

@@ -2,6 +2,12 @@
 // depth, and every way of changing it throws. The view is live: it shows the
 // value as it is now, not as it was when the view was made.
 
+export type DeepReadonly<T> = T extends (infer U)[]
+  ? ReadonlyArray<DeepReadonly<U>>
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T;
+
 const views = new WeakMap<object, object>();
 
 function refuse(): never {

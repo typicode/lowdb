@@ -13,6 +13,9 @@ export function isIndex(key: string): boolean {
 
 /** A key as a JSON Pointer (RFC 6901) token */
 export function escape(key: string): string {
+  // unescape() refuses it: the line could not be read back
+  if (key === "__proto__") throw new TypeError('lowdb: "__proto__" cannot be used as a key');
+  if (!key.includes("~") && !key.includes("/")) return key;
   return key.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 

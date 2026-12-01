@@ -56,10 +56,9 @@ const rfc: [name: string, doc: unknown, ops: unknown[], expected: unknown][] = [
   [
     "A.16 add an array value",
     { foo: ["bar"] },
-    [{ op: "add", path: "/foo/-", value: ["abc", "def"] }],
+    [{ op: "add", path: "/foo/1", value: ["abc", "def"] }],
     { foo: ["bar", ["abc", "def"]] },
   ],
-  ["replace the whole document", { a: 1 }, [{ op: "replace", path: "", value: [1, 2] }], [1, 2]],
 ];
 
 const failing: [name: string, doc: unknown, ops: unknown[], msg: RegExp][] = [
@@ -89,9 +88,9 @@ const failing: [name: string, doc: unknown, ops: unknown[], msg: RegExp][] = [
     /"01" is not a valid array index/,
   ],
   [
-    '"-" outside of add',
+    '"-", never written by db.update',
     { list: [1, 2] },
-    [{ op: "remove", path: "/list/-" }],
+    [{ op: "add", path: "/list/-", value: 3 }],
     /"-" is not a valid array index/,
   ],
   [
@@ -108,12 +107,8 @@ const failing: [name: string, doc: unknown, ops: unknown[], msg: RegExp][] = [
   ],
   ["missing value", {}, [{ op: "add", path: "/a" }], /missing "value"/],
   ["unknown op", {}, [{ op: "set", path: "/a", value: 1 }], /unknown op "set"/],
-  [
-    "remove the whole document",
-    {},
-    [{ op: "remove", path: "" }],
-    /the whole document cannot be removed/,
-  ],
+  ["remove the whole document", {}, [{ op: "remove", path: "" }], /cannot be changed/],
+  ["replace the whole document", {}, [{ op: "replace", path: "", value: [] }], /cannot be changed/],
   [
     "__proto__",
     {},
@@ -124,7 +119,9 @@ const failing: [name: string, doc: unknown, ops: unknown[], msg: RegExp][] = [
 
 await test("applyPatch follows RFC 6902", () => {
   for (const [name, doc, ops, expected] of rfc) {
-    deepEqual(applyPatch(structuredClone(doc), ops), expected, name);
+    const copy = structuredClone(doc);
+    applyPatch(copy, ops);
+    deepEqual(copy, expected, name);
   }
 });
 

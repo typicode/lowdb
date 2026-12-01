@@ -62,7 +62,7 @@ function spliceArgs(length: number, args: unknown[]): [number, number] {
 }
 
 /** Returns a draft of `root`. Changes made through it are applied to `root`. */
-export function record<T>(root: T): Recording<T> {
+export function record<T>(root: Container): Recording<T> {
   const ops: string[] = [];
   // Inverse of every change, in order
   const journal: (() => void)[] = [];
@@ -149,8 +149,6 @@ export function record<T>(root: T): Recording<T> {
       // The function compares, it does not change: it gets read-only values
       return reorder(node, (arr) => arr.sort(fn && ((a, b) => fn(readonly(a), readonly(b)))));
     },
-    fill: () => fail("fill is not supported in db.update"),
-    copyWithin: () => fail("copyWithin is not supported in db.update"),
   };
 
   const refuse = (): never => fail("only JSON values can be put in the db");
@@ -234,7 +232,7 @@ export function record<T>(root: T): Recording<T> {
   };
 
   return {
-    draft: (isContainer(root) ? nodeOf(root, null, "").proxy : root) as T,
+    draft: nodeOf(root, null, "").proxy as T,
     ops,
     rollback() {
       for (let undo = journal.pop(); undo; undo = journal.pop()) undo();

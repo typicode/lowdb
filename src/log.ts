@@ -14,6 +14,7 @@ import {
   fsyncSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -29,22 +30,17 @@ function code(e: unknown): string | undefined {
   return (e as NodeJS.ErrnoException).code;
 }
 
-function sleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// On Windows a rename fails with EPERM/EACCES/EBUSY while another program
-// (antivirus, indexer, sync client) holds the file open. It is transient.
-function rename(from: string, to: string): void {
-  for (let delay = 10; ; delay *= 2) {
+// The one name of a file: symlinks followed, and the case as on disk (macOS
+// and Windows ignore it). The file is written there, so a symlink stays one.
+function realPath(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    // No file yet: its directory may still be a symlink
     try {
-      renameSync(from, to);
-      return;
-    } catch (e) {
-      const transient =
-        process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code(e) ?? "");
-      if (!transient || delay > 160) throw e;
-      sleep(delay);
+      return path.join(realpathSync.native(path.dirname(file)), path.basename(file));
+    } catch {
+      return file;
     }
   }
 }
@@ -74,13 +70,14 @@ export class Log {
 
   /** `file` is an absolute path. Throws if a Log already holds it. */
   constructor(file: string) {
-    if (held.has(file)) {
+    const real = realPath(file);
+    if (held.has(real)) {
       throw new Error(
-        `lowdb: ${file} is already open in this process. Call open() once and share the returned db; two instances writing the same file would diverge.`,
+        `lowdb: ${real} is already open in this process. Call open() once and share the returned db; two instances writing the same file would diverge.`,
       );
     }
-    held.add(file);
-    this.file = file;
+    held.add(real);
+    this.file = real;
   }
 
   /** Bytes of the file */
@@ -168,7 +165,7 @@ export class Log {
     // 2. Swap. The current file is intact until the rename succeeds.
     this.#closeFd();
     try {
-      rename(tmp, this.file);
+      renameSync(tmp, this.file);
     } catch (e) {
       try {
         rmSync(tmp, { force: true });

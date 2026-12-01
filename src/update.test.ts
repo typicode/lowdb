@@ -2,9 +2,8 @@ import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { open, type Schema } from "./db.ts";
-import { applyPatch } from "./patch.ts";
-import { copy, lines, patches, tmp } from "./testing.ts";
+import { open } from "./db.ts";
+import { copy, lines, patches, replay, tmp } from "./testing.ts";
 
 type Post = { title: string; views: number; tags: string[]; draft?: boolean };
 type Data = { posts: Record<string, Post>; list: Post[]; log: string[] };
@@ -12,15 +11,9 @@ type Data = { posts: Record<string, Post>; list: Post[]; log: string[] };
 const post = (title: string, views = 0): Post => ({ title, views, tags: [] });
 const init = (): Data => ({ posts: { a: post("a", 1) }, list: [], log: [] });
 
-// What opening the file again would give
-function replay(file: string): unknown {
-  const [data, ...updates] = lines(file);
-  return updates.reduce<unknown>((doc, ops) => applyPatch(doc, ops as unknown[]), data);
-}
-
 await test("update changes data with plain JavaScript, as one line of the file", () => {
   const file = tmp();
-  const db = open(file, { init: init() });
+  const db = open(file, init());
   db.update((draft) => {
     const a = draft.posts["a"] as Post;
     a.views++;
@@ -52,7 +45,7 @@ await test("update changes data with plain JavaScript, as one line of the file",
 
 await test("update records array methods", () => {
   const file = tmp();
-  const db = open(file, { init: init() });
+  const db = open(file, init());
   const last = (): unknown[] | undefined => patches(file).at(-1);
 
   db.update(({ log }) => {
@@ -113,13 +106,26 @@ await test("update records array methods", () => {
     deepEqual(log.slice().reverse(), ["end", "A"]);
   });
   equal(lines(file).length, 4, "nothing changed, nothing written");
+
+  // One replace per item
+  db.update(({ log }) => {
+    log.push("x");
+    log.copyWithin(0, 2);
+    log.fill("f", 1);
+  });
+  deepEqual(db.data.log, ["x", "f", "f"]);
+  deepEqual(last()?.slice(1), [
+    { op: "replace", path: "/log/0", value: "x" },
+    { op: "replace", path: "/log/1", value: "f" },
+    { op: "replace", path: "/log/2", value: "f" },
+  ]);
   deepEqual(replay(file), copy(db.data));
   db.close();
 });
 
 await test("update follows an array item that moved", () => {
   const file = tmp();
-  const db = open(file, { init: init() });
+  const db = open(file, init());
   db.update(({ list }) => void list.push(post("one"), post("two"), post("three")));
   db.update(({ list }) => {
     const two = list[1] as Post;
@@ -140,15 +146,7 @@ await test("update follows an array item that moved", () => {
 
 await test("a failed update changes neither the file nor data", () => {
   const file = tmp();
-  const schema: Schema<Data> = {
-    "~standard": {
-      validate: (value) =>
-        (value as Data).log.length < 3
-          ? { value: value as Data }
-          : { issues: [{ message: "too long", path: ["log"] }] },
-    },
-  };
-  const db = open(file, { init: init(), schema });
+  const db = open(file, init());
   db.update(({ list, log }) => {
     list.push(post("one", 1), post("two", 2));
     log.push("x");
@@ -181,17 +179,6 @@ await test("a failed update changes neither the file nor data", () => {
   );
   unchanged();
 
-  // The schema
-  throws(
-    () =>
-      db.update((draft) => {
-        mess(draft);
-        draft.log.push("1", "2", "3");
-      }),
-    /update rejected, the result does not match the schema: \/log: too long/,
-  );
-  unchanged();
-
   // A value that was removed can no longer be changed
   throws(
     () =>
@@ -212,7 +199,6 @@ await test("a failed update changes neither the file nor data", () => {
     // oxlint-disable-next-line typescript/no-array-delete -- what is tested
     (draft) => delete draft.log[0],
     (draft) => (draft.log.length = 5),
-    (draft) => draft.log.fill("x"),
     // The function given to sort gets read-only values
     (draft) =>
       draft.list.sort((a) => {
@@ -235,21 +221,21 @@ await test("a failed update changes neither the file nor data", () => {
     unchanged();
   }
 
-  throws(() => db.update([] as never), /expects a function/);
-
   // Not synchronous
   throws(
     () =>
       db.update((async (draft: Data) => {
         draft.log.push("before await");
         await Promise.resolve();
+        // Throws on the dead draft: must not crash the process later
+        draft.log.push("after await");
       }) as never),
     /synchronous/,
   );
   unchanged();
 
   // The db itself cannot be used inside
-  for (const fn of [() => db.update(() => undefined), () => db.compact(), () => db.close()]) {
+  for (const fn of [() => db.update(() => undefined), () => db.close()]) {
     throws(() => db.update(fn), /inside db\.update/);
     unchanged();
   }
@@ -270,7 +256,7 @@ await test("a failed update changes neither the file nor data", () => {
 
 await test("update puts copies in the state", () => {
   const file = tmp();
-  const db = open<Record<string, unknown>>(file, { init: {} });
+  const db = open<Record<string, unknown>>(file, {});
   const mine = { at: new Date(0), gone: undefined, n: 1 };
   db.update((draft) => {
     draft["x"] = mine;
@@ -308,21 +294,18 @@ await test("update puts copies in the state", () => {
   db.close();
 });
 
-await test("update works in memory and on a root that is an array", () => {
-  const db = open<string[]>(":memory:", { init: [] });
-  db.update((draft) => {
-    draft.push("b", "a");
-    draft.sort();
-  });
-  deepEqual(db.data, ["a", "b"]);
-  db.close();
-
+await test("update never writes a line that cannot be read back", () => {
   const file = tmp();
-  const list = open<number[]>(file, { init: [3, 1, 2] });
-  list.update((draft) => void draft.sort((a, b) => a - b));
-  deepEqual(lines(file)[1], [{ op: "replace", path: "", value: [1, 2, 3] }]);
-  deepEqual(replay(file), [1, 2, 3]);
-  list.close();
+  // An own "__proto__" key, as JSON.parse makes it
+  const db = open<Record<string, { x: number }>>(file, JSON.parse('{"__proto__":{"x":1}}'));
+  throws(
+    () => db.update((draft) => void ((draft["__proto__"] as { x: number }).x = 2)),
+    /"__proto__" cannot be used/,
+  );
+  throws(() => db.update((draft) => void delete draft["__proto__"]), /"__proto__" cannot be used/);
+  equal(lines(file).length, 1);
+  db.close();
+  deepEqual(replay(file), JSON.parse('{"__proto__":{"x":1}}'));
 });
 
 await test("update behaves like plain JavaScript, and the file replays to memory", () => {
@@ -381,7 +364,7 @@ await test("update behaves like plain JavaScript, and the file replays to memory
   }
 
   const file = tmp();
-  const db = open(file, { init: init() });
+  const db = open(file, init());
   let model = init();
   for (let i = 0; i < 400; i++) {
     const changes = Array.from({ length: 1 + rnd(4) }, change);
@@ -408,7 +391,7 @@ await test("update behaves like plain JavaScript, and the file replays to memory
   deepEqual(replay(file), model);
   db.close();
 
-  const again = open(file, { init: init() });
+  const again = open(file, init());
   deepEqual(copy(again.data), model);
   again.close();
 });

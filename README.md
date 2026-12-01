@@ -10,18 +10,13 @@
 > Small, fast and typed JSON database for Node 🦉
 
 > [!NOTE]
-> **New version**: built on [JSONL](https://jsonlines.org), [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902), [Standard Schema](https://standardschema.dev) and [Proxies](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy). Rethought for code written by agents 🤖: one way to write, and mistakes throw with the fix.
+> **New version**: built on [JSONL](https://jsonlines.org), [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) and [Proxies](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy). Rethought for code written by agents 🤖: one way to write, and mistakes throw with the fix.
 
 ```js
 import { open } from "lowdb";
-import { z } from "zod";
 
-const Post = z.object({ title: z.string(), views: z.number() });
-
-const db = open("db.jsonl", {
-  init: { posts: [] }, // if db.jsonl is new
-  schema: z.object({ posts: z.array(Post) }), // any Standard Schema library
-});
+const init = { posts: [] }; // if db.jsonl is new
+const db = open("db.jsonl", init);
 
 db.update((draft) => {
   draft.posts.push({ title: "lowdb is awesome", views: 100 });
@@ -81,27 +76,18 @@ A JSON file has to be rewritten whole on every change. A JSONL file can grow one
 - a power cut can lose the last updates, nothing before
 - the file stays readable with `cat`, `tail` or `jq`
 
-It is compacted back to the data alone when it gets too large, on `db.close()` and when the process exits.
+It is compacted back to the data alone when it gets too large, on `db.close()` and when the process exits normally. After Ctrl+C or a kill, the file is not compacted, but nothing is lost.
 
 ## API
 
 ### Open
 
-`init` is the data to create the file with, if it does not exist. `schema` is optional, and types `db.data` and the draft.
-
-The schema is checked on open and on every update. With `views: z.number().min(0)`:
-
-```js
-db.update((draft) => {
-  draft.posts[0].views = -1;
-});
-// Error: lowdb: update rejected, the result does not match the schema: /posts/0/views: Too small: expected number to be >=0
-```
+The second argument is the data to create the file with, if it does not exist. The data is always an object.
 
 `:memory:` writes no file, for tests:
 
 ```js
-const db = open(":memory:", { init: { posts: [] } });
+const db = open(":memory:", { posts: [] });
 ```
 
 ### Read
@@ -128,14 +114,24 @@ If the function throws, nothing changes.
 With TypeScript, the draft is typed
 
 ```ts
-// From the schema: no type to write, and checked at runtime
-const db = open("db.jsonl", { init, schema });
+type Data = { posts: { title: string; views: number }[] };
 
-// From a type: checked at compile time only
-const db = open<Data>("db.jsonl", { init });
+const db = open<Data>("db.jsonl", { posts: [] });
 
 db.update((draft) => {
   draft.posts[0].veiws++; // Property 'veiws' does not exist
+});
+```
+
+Validate what comes from outside before it goes in, with any validation library
+
+```ts
+import * as z from "zod";
+
+const Post = z.object({ title: z.string(), views: z.number() });
+
+db.update((draft) => {
+  draft.posts.push(Post.parse(req.body));
 });
 ```
 
@@ -144,8 +140,8 @@ db.update((draft) => {
 Every update is already in the file: closing only compacts it and releases the file. A file can only be open once.
 
 ```js
-// Lives as long as the process: closed when the process exits
-const db = open("db.jsonl", { init: { posts: [] } });
+// Lives as long as the process: closed when the process exits normally
+const db = open("db.jsonl", { posts: [] });
 
 // Closed by hand, to release the file earlier
 db.close();
@@ -154,7 +150,7 @@ db.close();
 ```js
 // Closed at the end of the block: for a script or a test
 {
-  using db = open("db.jsonl", { init: { posts: [] } });
+  using db = open("db.jsonl", { posts: [] });
 }
 ```
 
@@ -169,7 +165,7 @@ const db = await JSONFilePreset("db.json", { posts: [] });
 await db.update(({ posts }) => posts.push(post));
 
 // v8
-const db = open("db.jsonl", { init: { posts: [] } });
+const db = open("db.jsonl", { posts: [] });
 db.update(({ posts }) => posts.push(post));
 ```
 
@@ -178,7 +174,7 @@ From an existing `db.json`:
 ```js
 import { readFileSync } from "node:fs";
 
-const db = open("db.jsonl", { init: JSON.parse(readFileSync("db.json", "utf8")) });
+const db = open("db.jsonl", JSON.parse(readFileSync("db.json", "utf8")));
 ```
 
 What v8 does better:
@@ -186,12 +182,11 @@ What v8 does better:
 - **Faster writes**: v7 rewrote the whole file on each write, v8 appends one line. With 10,000 entries: about 1.7 ms → 7 µs.
 - **No lost changes**: in v7, changing `db.data` without `db.write()` was silently lost. v8 throws.
 - **No half-applied changes**: in v7, a failed `update` left `db.data` half changed. In v8, nothing changes.
-- **Standard Schema**: the data is checked before each write.
 - **One API**: `open`, instead of sync and async classes, presets and adapters.
 
 ## Limits
 
-- One process per file.
+- One process per file. A second one is detected at its next write, not prevented.
 - All the data is in memory.
 
 If you need queries, large data or several processes, use SQLite.
