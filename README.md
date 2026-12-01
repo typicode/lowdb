@@ -7,10 +7,10 @@
 
 [![](http://img.shields.io/npm/dm/lowdb.svg?style=flat)](https://www.npmjs.org/package/lowdb) [![Node.js CI](https://github.com/typicode/lowdb/actions/workflows/node.js.yml/badge.svg)](https://github.com/typicode/lowdb/actions/workflows/node.js.yml)
 
-> Small JSON database for Node 🦉
+> Small, fast and typed JSON database for Node 🦉
 
 > [!NOTE]
-> **New version**: built on [JSONL](https://jsonlines.org), [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902), [Standard Schema](https://standardschema.dev) and [Proxies](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy). Made for code written by agents 🤖: one way to write, and mistakes throw with the fix.
+> **New version**: built on [JSONL](https://jsonlines.org), [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902), [Standard Schema](https://standardschema.dev) and [Proxies](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy). Rethought for code written by agents 🤖: one way to write, and mistakes throw with the fix.
 
 ```js
 import { open } from "lowdb";
@@ -31,7 +31,7 @@ db.data.posts[0].title; // 'lowdb is awesome'
 db.data.posts[0].views = 0; // TypeError: lowdb: db.data is read-only
 ```
 
-`db.jsonl` holds the data, then one [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) per update
+`db.jsonl` after the update
 
 ```jsonl
 {"posts":[]}
@@ -68,17 +68,51 @@ npm install lowdb
 
 ## Why lowdb
 
-An agent can write a JSON database. It still has to choose a file format, decide what a crash mid-write leaves, and what a failed update does to memory and to the file. Then you maintain that code.
+An agent can write a JSON database, but it will ask you to choose: the file format, what a crash mid-write leaves, what a failed update does to the file. Then you maintain that code.
 
 lowdb has made these choices, and it has no dependencies.
 
-## For agents
+## Why JSONL
 
-- **One way to write**: `db.update((draft) => { ... })`. `db.data` is read-only.
-- **Mistakes throw, with the fix**: no silent loss, no half-applied update.
-- **Readable file**: the data, then one JSON Patch per update.
+A JSON file has to be rewritten whole on every change. A JSONL file can grow one line at a time: lowdb writes the data on the first line, then appends one [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) per update.
 
-## Update
+- an update takes microseconds, whatever the data size
+- a crash cannot damage what is written
+- a power cut can lose the last updates, nothing before
+- the file stays readable with `cat`, `tail` or `jq`
+
+It is compacted back to the data alone when it gets too large, on `db.close()` and when the process exits.
+
+## API
+
+### Open
+
+`init` is the data to create the file with, if it does not exist. `schema` is optional, and types `db.data` and the draft.
+
+The schema is checked on open and on every update. With `views: z.number().min(0)`:
+
+```js
+db.update((draft) => {
+  draft.posts[0].views = -1;
+});
+// Error: lowdb: update rejected, the result does not match the schema: /posts/0/views: Too small: expected number to be >=0
+```
+
+`:memory:` writes no file, for tests:
+
+```js
+const db = open(":memory:", { init: { posts: [] } });
+```
+
+### Read
+
+`db.data` is the data, read-only: read it like any object, change it with `update` only.
+
+```js
+db.data.posts.filter((post) => post.views > 50);
+```
+
+### Update
 
 `update` gives you a draft of the data. Change it like any object.
 
@@ -105,17 +139,7 @@ db.update((draft) => {
 });
 ```
 
-## The file
-
-The first line is the data. Each update appends one line of [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902). Nothing is rewritten, so:
-
-- an update takes microseconds, whatever the data size
-- a crash cannot damage what is written
-- a power cut can lose the last updates, nothing before
-
-The file is compacted back to the data alone when it gets too large, on `db.close()` and when the process exits.
-
-## Close
+### Close
 
 Every update is already in the file: closing only compacts it and releases the file. A file can only be open once.
 
@@ -128,29 +152,10 @@ db.close();
 ```
 
 ```js
-// Closed at the end of the block: for a script or a test (Node 24+)
+// Closed at the end of the block: for a script or a test
 {
   using db = open("db.jsonl", { init: { posts: [] } });
 }
-```
-
-## Schema
-
-The schema is optional. It is checked on open and before each write, and types `db.data` and the draft. With `views: z.number().min(0)`:
-
-```js
-db.update((draft) => {
-  draft.posts[0].views = -1;
-});
-// Error: lowdb: update rejected, the result does not match the schema: /posts/0/views: Too small: expected number to be >=0
-```
-
-## Tests
-
-`:memory:` writes no file
-
-```js
-const db = open(":memory:", { init: { posts: [] } });
 ```
 
 ## From v7 to v8
