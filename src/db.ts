@@ -171,11 +171,16 @@ export class Db<T = unknown> implements Disposable {
         "lowdb: the db cannot be changed or closed inside db.update(…): change the draft instead",
       );
     }
-    if (this.#isClosed) {
+    if (this.#closed) {
       throw new Error(
         `lowdb: ${
           this.#name
         } is closed. If it was opened with \`using db = open(…)\`, it was closed at the end of that block (or of the module); use \`const db = open(…)\` for a db that lives as long as the process.`,
+      );
+    }
+    if (this.#log?.closed) {
+      throw new Error(
+        `lowdb: ${this.#name} was released after a write error left it in an unknown state. Open it again to reload it.`,
       );
     }
   }

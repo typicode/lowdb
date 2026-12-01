@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   appendFileSync,
   existsSync,
   lstatSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
@@ -316,6 +317,29 @@ await test("close and Symbol.dispose", () => {
   throws(() => db.update(addT1), /is closed.*using db = open/);
   // Still readable
   equal(db.data.tasks["t1"]?.title, "a");
+});
+
+await test("a write error that cannot be undone releases the file", (t) => {
+  const file = tmp();
+  const db = open(file, init);
+  // The append fails, and so does removing what it may have written
+  const fail = (): never => {
+    throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+  };
+  t.mock.method(fs, "writeFileSync", fail);
+  t.mock.method(fs, "truncateSync", fail);
+  syncBuiltinESMExports();
+  throws(() => db.update(addT1), /ENOSPC/);
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+
+  throws(() => db.update(addT1), /released after a write error.*Open it again/);
+  db.close();
+  throws(() => db.update(addT1), /is closed/);
+  // Nothing acknowledged was lost
+  const again = open(file, init);
+  deepEqual(again.data, init);
+  again.close();
 });
 
 await test("the file must be named .jsonl", () => {
