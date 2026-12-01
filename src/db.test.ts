@@ -25,17 +25,16 @@ const addT1 = (draft: Data): void => {
   draft.tasks["t1"] = { title: "a", status: "todo" };
 };
 const push = (value: string) => (draft: Data) => void draft.log.push(value);
-const snapshot = (value: unknown) => [{ op: "replace", path: "", value }];
 
 await test("creates, updates and reloads", () => {
   const file = tmp();
-  const db = open(file, init);
+  const db = open(file, { init });
   deepEqual(db.data, init);
 
   db.update(addT1);
   db.update(push("x"));
   deepEqual(lines(file), [
-    snapshot(init),
+    init,
     [{ op: "add", path: "/tasks/t1", value: { title: "a", status: "todo" } }],
     [{ op: "add", path: "/log/0", value: "x" }],
   ]);
@@ -43,14 +42,14 @@ await test("creates, updates and reloads", () => {
   db.close();
 
   // init is ignored when the file exists
-  const again = open(file, { tasks: {}, log: ["ignored"] });
+  const again = open(file, { init: { tasks: {}, log: ["ignored"] } });
   deepEqual(again.data, expected);
   again.close();
 });
 
 await test("data is read-only and live", () => {
   const file = tmp();
-  const db = open(file, init);
+  const db = open(file, { init });
   db.update((draft) => {
     addT1(draft);
     draft.log = ["x", "a"];
@@ -100,9 +99,9 @@ await test("data is read-only and live", () => {
 
 await test(":memory: behaves the same and writes no file", () => {
   const cwd = readdirSync(".");
-  const db = open(":memory:", init);
+  const db = open(":memory:", { init });
   // Several at once, each with its own data
-  const other = open<string[]>(":memory:", ["a"]);
+  const other = open<string[]>(":memory:", { init: ["a"] });
 
   db.update(addT1);
   other.update((draft) => void draft.push("b"));
@@ -119,7 +118,7 @@ await test(":memory: behaves the same and writes no file", () => {
 
 await test("a write cut at any byte of the last line is dropped", () => {
   const file = tmp();
-  const db = open(file, init);
+  const db = open(file, { init });
   db.update(addT1);
   const committed = readFileSync(file);
   const expected = copy(db.data);
@@ -132,7 +131,7 @@ await test("a write cut at any byte of the last line is dropped", () => {
   for (let size = committed.length; size < full.length; size++) {
     const file = tmp();
     writeFileSync(file, full.subarray(0, size));
-    const recovered = open(file, init);
+    const recovered = open(file, { init });
 
     // Complete JSON, only the newline is missing: the line counts
     const whole = size === full.length - 1;
@@ -142,7 +141,7 @@ await test("a write cut at any byte of the last line is dropped", () => {
     // And the file is appendable again
     recovered.update(push("after crash"));
     recovered.close();
-    const reopened = open(file, init);
+    const reopened = open(file, { init });
     equal(reopened.data.log.at(-1), "after crash");
     reopened.close();
   }
@@ -151,14 +150,14 @@ await test("a write cut at any byte of the last line is dropped", () => {
 await test("a tail of zeros or garbage left by a power cut is dropped", () => {
   for (const garbage of [Buffer.alloc(4096), Buffer.from('[{"op\0\0')]) {
     const file = tmp();
-    const db = open(file, init);
+    const db = open(file, { init });
     db.update(addT1);
     const expected = copy(db.data);
     db.close();
     const committed = readFileSync(file);
 
     appendFileSync(file, garbage);
-    const recovered = open(file, init);
+    const recovered = open(file, { init });
     deepEqual(recovered.data, expected);
     deepEqual(readFileSync(file), committed);
     recovered.close();
@@ -179,7 +178,7 @@ await test("damage that is not a cut last line is reported, not repaired", () =>
 
   for (const [name, edit, msg] of cases) {
     const file = tmp();
-    const db = open(file, init);
+    const db = open(file, { init });
     db.update(addT1);
     db.update(push("x"));
     const text = readFileSync(file, "utf8");
@@ -187,24 +186,24 @@ await test("damage that is not a cut last line is reported, not repaired", () =>
 
     writeFileSync(file, `${edit(text.trimEnd().split("\n")).join("\n")}\n`);
     const before = readFileSync(file);
-    throws(() => open(file, init), msg, name);
-    throws(() => open(file, init), /is corrupt at line/, name);
+    throws(() => open(file, { init }), msg, name);
+    throws(() => open(file, { init }), /is corrupt at line/, name);
     deepEqual(readFileSync(file), before, `${name}: file must be left as is`);
   }
 
   // A cut first line is not a crash: nothing was ever acknowledged
   const file = tmp();
-  writeFileSync(file, '[{"op":"repl');
-  throws(() => open(file, init), /line 1/);
+  writeFileSync(file, '{"tasks":');
+  throws(() => open(file, { init }), /line 1/);
 });
 
 await test("an empty or blank file is initialised", () => {
   for (const content of ["", "\n\n  \n"]) {
     const file = tmp();
     writeFileSync(file, content);
-    const db = open(file, init);
+    const db = open(file, { init });
     deepEqual(db.data, init);
-    deepEqual(lines(file), [snapshot(init)]);
+    deepEqual(lines(file), [init]);
     db.close();
   }
 });
@@ -213,26 +212,26 @@ await test("compact leaves a single line holding the state", () => {
   const file = tmp();
   // A temp file left by a compaction interrupted by a crash is harmless
   writeFileSync(`${file}.tmp`, "leftover");
-  const db = open(file, init);
+  const db = open(file, { init });
   for (let i = 0; i < 50; i++) db.update(push(`entry ${i}`));
   equal(lines(file).length, 51);
 
   db.compact();
-  deepEqual(lines(file), [snapshot(copy(db.data))]);
+  deepEqual(lines(file), [copy(db.data)]);
   ok(!existsSync(`${file}.tmp`));
 
   db.update(push("after"));
   const expected = copy(db.data);
   db.close();
 
-  const again = open(file, init);
+  const again = open(file, { init });
   deepEqual(again.data, expected);
   again.close();
 });
 
 await test("compacts by itself once the log outgrows the snapshot", () => {
   const file = tmp();
-  const db = open<{ n: number; blob: string }>(file, { n: 0, blob: "" });
+  const db = open<{ n: number; blob: string }>(file, { init: { n: 0, blob: "" } });
   const blob = "x".repeat(64 * 1024);
   let compactions = 0;
   let previous = 1;
@@ -248,36 +247,36 @@ await test("compacts by itself once the log outgrows the snapshot", () => {
   ok(compactions >= 1, "expected at least one automatic compaction");
   db.close();
 
-  const again = open(file, { n: 0, blob: "" });
+  const again = open(file, { init: { n: 0, blob: "" } });
   equal(again.data.n, 40);
   again.close();
 });
 
 await test("close leaves a single line holding the state", () => {
   const file = tmp();
-  const db = open(file, init);
+  const db = open(file, { init });
   db.update(addT1);
   db.update(push("x"));
   const expected = copy(db.data);
   db.close();
-  deepEqual(lines(file), [snapshot(expected)]);
+  deepEqual(lines(file), [expected]);
   deepEqual(readdirSync(path.dirname(file)), ["db.jsonl"]);
 
   // Nothing was changed: the file is not rewritten
   const { ino } = statSync(file);
-  open(file, init).close();
+  open(file, { init }).close();
   equal(statSync(file).ino, ino);
 
   // Same for a line that only lacked its newline
   const text = readFileSync(file, "utf8");
   writeFileSync(file, text.trimEnd());
   const { ino: ino2 } = statSync(file);
-  open(file, init).close();
+  open(file, { init }).close();
   equal(statSync(file).ino, ino2);
   equal(readFileSync(file, "utf8"), text);
 
   // It cannot be rewritten: close does not throw and the log is intact
-  const stuck = open(file, init);
+  const stuck = open(file, { init });
   stuck.update(push("y"));
   const before = readFileSync(file);
   mkdirSync(`${file}.tmp`);
@@ -287,11 +286,11 @@ await test("close leaves a single line holding the state", () => {
 
 await test("a second writer is detected", () => {
   const file = tmp();
-  const db = open(file, init);
+  const db = open(file, { init });
 
   // Same process
-  throws(() => open(file, init), /already open in this process/);
-  throws(() => open(path.relative(process.cwd(), file), init), /already open/);
+  throws(() => open(file, { init }), /already open in this process/);
+  throws(() => open(path.relative(process.cwd(), file), { init }), /already open/);
 
   // Something else appends to the file
   db.update(addT1);
@@ -304,13 +303,13 @@ await test("a second writer is detected", () => {
   db.close();
 
   // After close, the file can be opened again and has both writes
-  const again = open(file, init);
+  const again = open(file, { init });
   deepEqual(again.data.log, ["x"]);
   again.close();
 });
 
 await test("close and Symbol.dispose", () => {
-  const db = open(tmp(), init);
+  const db = open(tmp(), { init });
   db.update(addT1);
   db[Symbol.dispose]();
   db.close();
@@ -330,11 +329,11 @@ await test("schema checks the file and init at open", () => {
     },
   };
   const file = tmp();
-  open(file, init).close();
+  open(file, { init }).close();
   appendFileSync(file, '[{"op":"replace","path":"/log","value":1}]\n');
-  throws(() => open(file, init, { schema }), /does not match the schema: \/log: log must be/);
+  throws(() => open(file, { init, schema }), /does not match the schema: \/log: log must be/);
   throws(
-    () => open(tmp(), { tasks: {}, log: 1 } as unknown as Data, { schema }),
+    () => open(tmp(), { init: { tasks: {}, log: 1 } as unknown as Data, schema }),
     /init does not match the schema/,
   );
 });
@@ -343,20 +342,29 @@ await test("the file must be named .jsonl", () => {
   const dir = path.dirname(tmp());
   for (const name of ["db", "db.json", "db.ndjson"]) {
     throws(
-      () => open(path.join(dir, name), {}),
+      () => open(path.join(dir, name), { init: {} }),
       /the file name must end with \.jsonl, got ".*"\. To start from an existing JSON file/,
       name,
     );
   }
   deepEqual(readdirSync(dir), []);
-  open(path.join(dir, "DB.JSONL"), {}).close();
+  open(path.join(dir, "DB.JSONL"), { init: {} }).close();
+});
+
+await test("init is required", () => {
+  const file = tmp();
+  // The data passed where the options go, or nothing at all
+  for (const options of [{ posts: [] }, undefined]) {
+    throws(() => open(file, options as never), /needs init.*open\('db\.jsonl', \{ init:/);
+  }
+  ok(!existsSync(file));
 });
 
 await test("a process that ends without close() leaves a closed file", () => {
   const run = (file: string, end: string): number | null => {
     const code = `
       import { open } from ${JSON.stringify(new URL("./db.ts", import.meta.url))}
-      const db = open(process.argv[1], { n: 0 })
+      const db = open(process.argv[1], { init: { n: 0 } })
       db.update((draft) => { draft.n = 1 })
       db.update((draft) => { draft.n = 2 })
       ${end}
@@ -374,14 +382,14 @@ await test("a process that ends without close() leaves a closed file", () => {
   ] as const) {
     const file = tmp();
     equal(run(file, end), status, end);
-    deepEqual(lines(file), [snapshot({ n: 2 })], end);
+    deepEqual(lines(file), [{ n: 2 }], end);
   }
 
   // Killed: nothing runs, the file is still a log, and nothing is lost
   const file = tmp();
   run(file, 'process.kill(process.pid, "SIGKILL")');
   equal(lines(file).length, 3);
-  const db = open(file, { n: 0 });
+  const db = open(file, { init: { n: 0 } });
   deepEqual(db.data, { n: 2 });
   db.close();
 });

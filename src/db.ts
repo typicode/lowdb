@@ -3,20 +3,21 @@
 /// <reference lib="esnext.disposable" preserve="true" />
 import path from "node:path";
 
-import { op, record } from "./draft.ts";
+import { record } from "./draft.ts";
 import { Log } from "./log.ts";
 import { applyPatch } from "./patch.ts";
 import { readonly } from "./readonly.ts";
 
-// File format: a log, one JSON Patch (RFC 6902) per line.
+// File format: the data on the first line, then one JSON Patch (RFC 6902) per
+// update.
 //
-//   [{"op":"replace","path":"","value":{…}}]   snapshot
-//   [{"op":"add","path":"/tasks/t1","value":{…}}]
+//   {"tasks":{}}                                     the data
+//   [{"op":"add","path":"/tasks/t1","value":{…}}]    an update
 //
-// - A line is one transaction: its ops are applied all or nothing.
+// - An update line is one transaction: its ops are applied all or nothing.
 // - The state is the fold of the lines. An update appends one line, so a crash
 //   can only damage the last line, and open() drops a damaged last line.
-// - Compaction replaces the file with a single line holding the state. It
+// - Compaction replaces the file with a single line: the data. It
 //   happens when the log outgrows the state, and at close.
 
 /** Standard Schema (https://standardschema.dev): zod, valibot, arktype… */
@@ -36,6 +37,8 @@ type SchemaResult<T> =
     };
 
 export interface Options<T> {
+  /** The data to create the file with, when it does not exist */
+  init: T;
   /** Validates the whole state at open and before every update is written */
   schema?: Schema<T>;
 }
@@ -113,9 +116,10 @@ function replay(buf: Buffer): Replayed | undefined {
     }
 
     const bad = (e: unknown): Error => new Error(`line ${n}: ${message(e)}`, { cause: e });
-    let ops: unknown[];
+    let parsed: unknown;
     try {
-      ops = parseLine(text);
+      // The first line is the data, the others are patches
+      parsed = lines === 0 ? JSON.parse(text) : parseLine(text);
     } catch (e) {
       // An invalid last line with no "\n" is a write cut short by a crash:
       // it was never acknowledged, drop it
@@ -123,7 +127,7 @@ function replay(buf: Buffer): Replayed | undefined {
       throw bad(e);
     }
     try {
-      doc = applyPatch(doc, ops);
+      doc = lines === 0 ? parsed : applyPatch(doc, parsed as unknown[]);
     } catch (e) {
       throw bad(e);
     }
@@ -150,8 +154,8 @@ export class Db<T = unknown> implements Disposable {
   // Inside the function given to update()
   #updating = false;
 
-  /** Use `open(file, init, options)` */
-  constructor(file: string, init: T, options: Options<T> = {}) {
+  /** Use `open(file, { init, schema })` */
+  constructor(file: string, options: Options<T>) {
     const memory = file === MEMORY;
     this.#name = memory ? file : path.resolve(file);
 
@@ -160,14 +164,19 @@ export class Db<T = unknown> implements Disposable {
       throw new TypeError(
         `lowdb: the file name must end with .jsonl, got ${JSON.stringify(
           path.basename(file),
-        )}. To start from an existing JSON file: open('db.jsonl', JSON.parse(readFileSync('db.json', 'utf8')))`,
+        )}. To start from an existing JSON file: open('db.jsonl', { init: JSON.parse(readFileSync('db.json', 'utf8')) })`,
+      );
+    }
+    if (typeof options !== "object" || options === null || !("init" in options)) {
+      throw new TypeError(
+        "lowdb: open(file, { init }) needs init, the data to create the file with, e.g. open('db.jsonl', { init: { posts: [] } })",
       );
     }
     this.#schema = options.schema;
 
     this.#log = memory ? undefined : new Log(this.#name);
     try {
-      if (!this.#load()) this.#create(init);
+      if (!this.#load()) this.#create(options.init);
     } catch (e) {
       this.#log?.close();
       throw e;
@@ -354,29 +363,29 @@ export class Db<T = unknown> implements Disposable {
     }
   }
 
-  // Replaces the file with a single line holding the current state
+  // Replaces the file with a single line: the current data
   #snapshot(): void {
     const log = this.#log;
     if (log === undefined) return;
-    const state = op("replace", "", JSON.stringify(this.#data));
-    log.replace(fileLine([state]));
+    log.replace(`${JSON.stringify(this.#data)}\n`);
     this.#compactAfter = 0;
   }
 }
 
 /**
- * Opens a JSONL database, creating it with `init` if the file does not exist.
+ * Opens a JSONL database, creating it with `init` if the file does not exist,
+ * and checking it with `schema` (optional).
  * Synchronous. One process, and one open() per file. The file name must end
  * with `.jsonl`. Pass ':memory:' instead of a file name to write no file, in
  * tests for instance: everything else behaves the same.
  *
  * @example
- * const db = open('db.jsonl', { tasks: {} })
+ * const db = open('db.jsonl', { init: { posts: [] } })
  * db.update((draft) => {
- *   draft.tasks.t1 = { title: 'Write docs' }
+ *   draft.posts.push({ title: 'Write docs' })
  * })
- * db.data.tasks.t1.title // 'Write docs'
+ * db.data.posts[0].title // 'Write docs'
  */
-export function open<T>(file: string, init: T, options?: Options<T>): Db<T> {
-  return new Db(file, init, options);
+export function open<T>(file: string, options: Options<T>): Db<T> {
+  return new Db(file, options);
 }

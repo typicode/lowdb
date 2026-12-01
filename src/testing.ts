@@ -13,10 +13,15 @@ export function copy<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-/** The lines of a file, parsed: one array of operations each */
-export function lines(file: string): unknown[][] {
+/** The lines of a file, parsed: the data, then one array of operations each */
+export function lines(file: string): unknown[] {
   return readFileSync(file, "utf8")
     .split("\n")
     .filter((l) => l !== "")
-    .map((l) => JSON.parse(l) as unknown[]);
+    .map((l) => JSON.parse(l) as unknown);
+}
+
+/** The update lines of a file: one array of operations each */
+export function patches(file: string): unknown[][] {
+  return lines(file).slice(1) as unknown[][];
 }

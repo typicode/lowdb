@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { open, type Schema } from "./db.ts";
 import { applyPatch } from "./patch.ts";
-import { copy, lines, tmp } from "./testing.ts";
+import { copy, lines, patches, tmp } from "./testing.ts";
 
 type Post = { title: string; views: number; tags: string[]; draft?: boolean };
 type Data = { posts: Record<string, Post>; list: Post[]; log: string[] };
@@ -14,12 +14,13 @@ const init = (): Data => ({ posts: { a: post("a", 1) }, list: [], log: [] });
 
 // What opening the file again would give
 function replay(file: string): unknown {
-  return lines(file).reduce<unknown>((doc, line) => applyPatch(doc, line), undefined);
+  const [data, ...updates] = lines(file);
+  return updates.reduce<unknown>((doc, ops) => applyPatch(doc, ops as unknown[]), data);
 }
 
 await test("update changes data with plain JavaScript, as one line of the file", () => {
   const file = tmp();
-  const db = open(file, init());
+  const db = open(file, { init: init() });
   db.update((draft) => {
     const a = draft.posts["a"] as Post;
     a.views++;
@@ -51,8 +52,8 @@ await test("update changes data with plain JavaScript, as one line of the file",
 
 await test("update records array methods", () => {
   const file = tmp();
-  const db = open(file, init());
-  const last = (): unknown[] | undefined => lines(file).at(-1);
+  const db = open(file, { init: init() });
+  const last = (): unknown[] | undefined => patches(file).at(-1);
 
   db.update(({ log }) => {
     equal(log.push("a", "b", "c"), 3);
@@ -118,7 +119,7 @@ await test("update records array methods", () => {
 
 await test("update follows an array item that moved", () => {
   const file = tmp();
-  const db = open(file, init());
+  const db = open(file, { init: init() });
   db.update(({ list }) => void list.push(post("one"), post("two"), post("three")));
   db.update(({ list }) => {
     const two = list[1] as Post;
@@ -128,7 +129,7 @@ await test("update follows an array item that moved", () => {
     list.reverse();
     three.tags.push("first");
   });
-  deepEqual(lines(file).at(-1)?.slice(1), [
+  deepEqual(patches(file).at(-1)?.slice(1), [
     { op: "replace", path: "/list/0/views", value: 2 },
     { op: "replace", path: "/list", value: [post("three"), post("two", 2)] },
     { op: "add", path: "/list/0/tags/0", value: "first" },
@@ -147,7 +148,7 @@ await test("a failed update changes neither the file nor data", () => {
           : { issues: [{ message: "too long", path: ["log"] }] },
     },
   };
-  const db = open(file, init(), { schema });
+  const db = open(file, { init: init(), schema });
   db.update(({ list, log }) => {
     list.push(post("one", 1), post("two", 2));
     log.push("x");
@@ -269,7 +270,7 @@ await test("a failed update changes neither the file nor data", () => {
 
 await test("update puts copies in the state", () => {
   const file = tmp();
-  const db = open<Record<string, unknown>>(file, {});
+  const db = open<Record<string, unknown>>(file, { init: {} });
   const mine = { at: new Date(0), gone: undefined, n: 1 };
   db.update((draft) => {
     draft["x"] = mine;
@@ -308,7 +309,7 @@ await test("update puts copies in the state", () => {
 });
 
 await test("update works in memory and on a root that is an array", () => {
-  const db = open<string[]>(":memory:", []);
+  const db = open<string[]>(":memory:", { init: [] });
   db.update((draft) => {
     draft.push("b", "a");
     draft.sort();
@@ -317,7 +318,7 @@ await test("update works in memory and on a root that is an array", () => {
   db.close();
 
   const file = tmp();
-  const list = open<number[]>(file, [3, 1, 2]);
+  const list = open<number[]>(file, { init: [3, 1, 2] });
   list.update((draft) => void draft.sort((a, b) => a - b));
   deepEqual(lines(file)[1], [{ op: "replace", path: "", value: [1, 2, 3] }]);
   deepEqual(replay(file), [1, 2, 3]);
@@ -380,7 +381,7 @@ await test("update behaves like plain JavaScript, and the file replays to memory
   }
 
   const file = tmp();
-  const db = open(file, init());
+  const db = open(file, { init: init() });
   let model = init();
   for (let i = 0; i < 400; i++) {
     const changes = Array.from({ length: 1 + rnd(4) }, change);
@@ -407,7 +408,7 @@ await test("update behaves like plain JavaScript, and the file replays to memory
   deepEqual(replay(file), model);
   db.close();
 
-  const again = open(file, init());
+  const again = open(file, { init: init() });
   deepEqual(copy(again.data), model);
   again.close();
 });
