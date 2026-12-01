@@ -11,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # The lowest version in "engines"
+      # The version in "engines"
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.x
+          node-version: 26.x
       - run: npm ci
       - run: npm run check
