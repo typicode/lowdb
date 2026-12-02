@@ -1,7 +1,9 @@
 name: Publish
 
-# Publishes to npm when a version tag is pushed:
+# Stages a release on npm when a version tag is pushed:
 #   npm version <x> && git push --follow-tags
+# It is published once a maintainer approves it with 2FA:
+#   npm stage list lowdb && npm stage approve <stage-id>
 on:
   push:
     tags: ["v*"]
@@ -23,4 +25,4 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npx tsc
-      - run: npm publish
+      - run: npm stage publish
