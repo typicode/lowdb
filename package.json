@@ -16,10 +16,7 @@
   ],
   "license": "MIT",
   "author": "Typicode <typicode@gmail.com>",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/typicode/lowdb.git"
-  },
+  "repository": "typicode/lowdb",
   "funding": "https://github.com/sponsors/typicode",
   "files": [
     "lib",
