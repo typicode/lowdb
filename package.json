@@ -20,8 +20,7 @@
   "funding": "https://github.com/sponsors/typicode",
   "files": [
     "lib",
-    "!lib/**/*.test.*",
-    "!lib/testing.*"
+    "!lib/**/*.test.*"
   ],
   "type": "module",
   "exports": "./lib/index.js",

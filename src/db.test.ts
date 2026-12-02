@@ -17,7 +17,7 @@ import test from "node:test";
 
 import { open } from "./db.ts";
 import * as api from "./index.ts";
-import { copy, lines, tmp, tmpDir } from "./testing.ts";
+import { copy, lines, tmp, tmpDir } from "./helper.test.ts";
 
 type Task = { title: string; status: "todo" | "done" };
 type Data = { tasks: Record<string, Task>; log: string[] };

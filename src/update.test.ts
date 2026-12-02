@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { open } from "./db.ts";
-import { copy, lines, patches, replay, tmp } from "./testing.ts";
+import { copy, lines, patches, replay, tmp } from "./helper.test.ts";
 
 type Post = { title: string; views: number; tags: string[]; draft?: boolean };
 type Data = { posts: Record<string, Post>; list: Post[]; log: string[] };
