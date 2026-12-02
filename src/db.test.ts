@@ -329,9 +329,13 @@ await test("a write error that cannot be undone releases the file", (t) => {
   t.mock.method(fs, "writeFileSync", fail);
   t.mock.method(fs, "truncateSync", fail);
   syncBuiltinESMExports();
-  throws(() => db.update(addT1), /ENOSPC/);
-  t.mock.restoreAll();
-  syncBuiltinESMExports();
+  try {
+    throws(() => db.update(addT1), /ENOSPC/);
+  } finally {
+    // log.ts imports them by name: put those bindings back too
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 
   throws(() => db.update(addT1), /released after a write error.*Open it again/);
   db.close();
