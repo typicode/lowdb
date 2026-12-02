@@ -1,60 +1,48 @@
-# lowdb [![](http://img.shields.io/npm/dm/lowdb.svg?style=flat)](https://www.npmjs.org/package/lowdb) [![Node.js CI](https://github.com/typicode/lowdb/actions/workflows/node.js.yml/badge.svg)](https://github.com/typicode/lowdb/actions/workflows/node.js.yml)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="lowdb" src="assets/logo-light.svg" width="241">
+  </picture>
+</h1>
 
-> Simple to use type-safe local JSON database 🦉
-> 
-> If you know JavaScript, you know how to use lowdb.
+[![](http://img.shields.io/npm/dm/lowdb.svg?style=flat)](https://www.npmjs.org/package/lowdb) [![Node.js CI](https://github.com/typicode/lowdb/actions/workflows/node.js.yml/badge.svg)](https://github.com/typicode/lowdb/actions/workflows/node.js.yml)
 
-Read or create `db.json`
+> Small, fast and typed JSON database for Node 🦉
 
-```js
-const db = await JSONFilePreset('db.json', { posts: [] })
-```
-
-Use plain JavaScript to change data
-
-```js
-const post = { id: 1, title: 'lowdb is awesome', views: 100 }
-
-// In two steps
-db.data.posts.push(post)
-await db.write()
-
-// Or in one
-await db.update(({ posts }) => posts.push(post))
-```
+> [!NOTE]
+> **New version**: built on [JSONL](https://jsonlines.org), [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) and [Proxies](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy). Rethought for code written by agents 🤖: one way to write, and mistakes throw with the fix.
 
 ```js
-// db.json
-{
-  "posts": [
-    { "id": 1, "title": "lowdb is awesome", "views": 100 }
-  ]
-}
+import { open } from "lowdb";
+
+const init = { posts: [] }; // if db.jsonl is new
+const db = open("db.jsonl", init);
+
+db.update((draft) => {
+  draft.posts.push({ title: "lowdb is awesome", views: 100 });
+});
+
+db.data.posts[0].title; // 'lowdb is awesome'
+db.data.posts[0].views = 0; // TypeError: lowdb: db.data is read-only
 ```
 
-In the same spirit, query using native `Array` functions:
+`db.jsonl` after the update
 
-```js
-const { posts } = db.data
-
-posts.at(0) // First post
-posts.filter((post) => post.title.includes('lowdb')) // Filter by title
-posts.find((post) => post.id === 1) // Find by id
-posts.toSorted((a, b) => a.views - b.views) // Sort by views
+```jsonl
+{"posts":[]}
+[{"op":"add","path":"/posts/0","value":{"title":"lowdb is awesome","views":100}}]
 ```
 
-It's that simple. `db.data` is just a JavaScript object, no magic.
+When the process exits, it is compacted back to the data
+
+```jsonl
+{"posts":[{"title":"lowdb is awesome","views":100}]}
+```
 
 ## Sponsors
 
 <br>
 <br>
-
-<p align="center">
-  <a href="https://mockend.com/" target="_blank">
-    <img src="https://jsonplaceholder.typicode.com/mockend.svg" height="70px">
-  </a>
-</p>
 
 <p align="center">
   <a href="https://serpapi.com/?utm_source=typicode" target="_blank">
@@ -67,354 +55,138 @@ It's that simple. `db.data` is just a JavaScript object, no magic.
 
 [Become a sponsor and have your company logo here](https://github.com/sponsors/typicode) 👉 [GitHub Sponsors](https://github.com/sponsors/typicode)
 
-## Features
-
-- **Lightweight**
-- **Minimalist**
-- **TypeScript**
-- **Plain JavaScript**
-- Safe atomic writes
-- Hackable:
-  - Change storage, file format (JSON, YAML, ...) or add encryption via [adapters](#adapters)
-  - Extend it with lodash, ramda, ... for super powers!
-- Automatically switches to fast in-memory mode during tests
-
 ## Install
 
 ```sh
 npm install lowdb
 ```
 
-## Usage
+## Why lowdb
 
-_Lowdb is a pure ESM package. If you're having trouble using it in your project, please [read this](https://gist.github.com/sindresorhus/a39789f98801d908bbc7ff3ecc99d99c)._
+An agent can write a JSON database, but it will ask you to choose: the file format, what a crash mid-write leaves, what a failed update does to the file. Then you maintain that code.
 
-```js
-import { JSONFilePreset } from 'lowdb/node'
+lowdb has made these choices, and it has no dependencies.
 
-// Read or create db.json
-const defaultData = { posts: [] }
-const db = await JSONFilePreset('db.json', defaultData)
+## Why JSONL
 
-// Update db.json
-await db.update(({ posts }) => posts.push('hello world'))
+A JSON file has to be rewritten whole on every change. A JSONL file can grow one line at a time: lowdb writes the data on the first line, then appends one [JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) per update.
 
-// Alternatively you can call db.write() explicitely later
-// to write to db.json
-db.data.posts.push('hello world')
-await db.write()
-```
+- an update takes microseconds, whatever the data size
+- a crash cannot damage what is written
+- a power cut can lose the last updates, nothing before
+- the file stays readable with `cat`, `tail` or `jq`
 
-```js
-// db.json
-{
-  "posts": [ "hello world" ]
-}
-```
-
-### TypeScript
-
-You can use TypeScript to check your data types.
-
-```ts
-type Data = {
-  messages: string[]
-}
-
-const defaultData: Data = { messages: [] }
-const db = await JSONPreset<Data>('db.json', defaultData)
-
-db.data.messages.push('foo') // ✅ Success
-db.data.messages.push(1) // ❌ TypeScript error
-```
-
-### Lodash
-
-You can extend lowdb with Lodash (or other libraries). To be able to extend it, we're not using `JSONPreset` here. Instead, we're using lower components.
-
-```ts
-import { Low } from 'lowdb'
-import { JSONFile } from 'lowdb/node'
-import lodash from 'lodash'
-
-type Post = {
-  id: number
-  title: string
-}
-
-type Data = {
-  posts: Post[]
-}
-
-// Extend Low class with a new `chain` field
-class LowWithLodash<T> extends Low<T> {
-  chain: lodash.ExpChain<this['data']> = lodash.chain(this).get('data')
-}
-
-const defaultData: Data = {
-  posts: [],
-}
-const adapter = new JSONFile<Data>('db.json')
-
-const db = new LowWithLodash(adapter, defaultData)
-await db.read()
-
-// Instead of db.data use db.chain to access lodash API
-const post = db.chain.get('posts').find({ id: 1 }).value() // Important: value() must be called to execute chain
-```
-
-### CLI, Server, Browser and in tests usage
-
-See [`src/examples/`](src/examples) directory.
+It is compacted back to the data alone when it gets too large, on `db.close()` and when the process exits normally. After Ctrl+C or a kill, the file is not compacted, but nothing is lost.
 
 ## API
 
-### Presets
+### Open
 
-Lowdb provides four presets for common cases.
+The second argument is the data to create the file with, if it does not exist. The data is always an object.
 
-- `JSONFilePreset(filename, defaultData)`
-- `JSONFileSyncPreset(filename, defaultData)`
-- `LocalStoragePreset(name, defaultData)`
-- `SessionStoragePreset(name, defaultData)`
-
-See [`src/examples/`](src/examples) directory for usage.
-
-Lowdb is extremely flexible, if you need to extend it or modify its behavior, use the classes and adapters below instead of the presets.
-
-### Classes
-
-Lowdb has two classes (for asynchronous and synchronous adapters).
-
-#### `new Low(adapter, defaultData)`
+`:memory:` writes no file, for tests:
 
 ```js
-import { Low } from 'lowdb'
-import { JSONFile } from 'lowdb/node'
-
-const db = new Low(new JSONFile('file.json'), {})
-await db.read()
-await db.write()
+const db = open(":memory:", { posts: [] });
 ```
 
-#### `new LowSync(adapterSync, defaultData)`
+### Read
+
+`db.data` is the data, read-only: read it like any object, change it with `update` only.
 
 ```js
-import { LowSync } from 'lowdb'
-import { JSONFileSync } from 'lowdb/node'
-
-const db = new LowSync(new JSONFileSync('file.json'), {})
-db.read()
-db.write()
+db.data.posts.filter((post) => post.views > 50);
 ```
 
-### Methods
+### Update
 
-#### `db.read()`
-
-Calls `adapter.read()` and sets `db.data`.
-
-**Note:** `JSONFile` and `JSONFileSync` adapters will set `db.data` to `null` if file doesn't exist.
+`update` gives you a draft of the data. Change it like any object.
 
 ```js
-db.data // === null
-db.read()
-db.data // !== null
+db.update((draft) => {
+  draft.posts[0].views++;
+  draft.posts.pop();
+});
 ```
 
-#### `db.write()`
+If the function throws, nothing changes.
 
-Calls `adapter.write(db.data)`.
+With TypeScript, the draft is typed
 
-```js
-db.data = { posts: [] }
-db.write() // file.json will be { posts: [] }
-db.data = {}
-db.write() // file.json will be {}
+```ts
+type Data = { posts: { title: string; views: number }[] };
+
+const db = open<Data>("db.jsonl", { posts: [] });
+
+db.update((draft) => {
+  draft.posts[0].veiws++; // Property 'veiws' does not exist
+});
 ```
 
-#### `db.update(fn)`
+Validate what comes from outside before it goes in, with any validation library
 
-Calls `fn()` then `db.write()`.
+```ts
+import * as z from "zod";
 
-```js
-db.update((data) => {
-  // make changes to data
-  // ...
-})
-// files.json will be updated
+const Post = z.object({ title: z.string(), views: z.number() });
+
+db.update((draft) => {
+  draft.posts.push(Post.parse(req.body));
+});
 ```
 
-### Properties
+### Close
 
-#### `db.data`
-
-Holds your db content. If you're using the adapters coming with lowdb, it can be any type supported by [`JSON.stringify`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify).
-
-For example:
+Every update is already in the file: closing only compacts it and releases the file. A file can only be open once.
 
 ```js
-db.data = 'string'
-db.data = [1, 2, 3]
-db.data = { key: 'value' }
+// Lives as long as the process: closed when the process exits normally
+const db = open("db.jsonl", { posts: [] });
+
+// Closed by hand, to release the file earlier
+db.close();
 ```
 
-## Adapters
-
-### Lowdb adapters
-
-#### `JSONFile` `JSONFileSync`
-
-Adapters for reading and writing JSON files.
-
 ```js
-import { JSONFile, JSONFileSync } from 'lowdb/node'
-
-new Low(new JSONFile(filename), {})
-new LowSync(new JSONFileSync(filename), {})
-```
-
-#### `Memory` `MemorySync`
-
-In-memory adapters. Useful for speeding up unit tests. See [`src/examples/`](src/examples) directory.
-
-```js
-import { Memory, MemorySync } from 'lowdb'
-
-new Low(new Memory(), {})
-new LowSync(new MemorySync(), {})
-```
-
-#### `LocalStorage` `SessionStorage`
-
-Synchronous adapter for `window.localStorage` and `window.sessionStorage`.
-
-```js
-import { LocalStorage, SessionStorage } from 'lowdb/browser'
-new LowSync(new LocalStorage(name), {})
-new LowSync(new SessionStorage(name), {})
-```
-
-### Utility adapters
-
-#### `TextFile` `TextFileSync`
-
-Adapters for reading and writing text. Useful for creating custom adapters.
-
-#### `DataFile` `DataFileSync`
-
-Adapters for easily supporting other data formats or adding behaviors (encrypt, compress...).
-
-```js
-import { DataFile } from 'lowdb/node'
-new DataFile(filename, {
-  parse: YAML.parse,
-  stringify: YAML.stringify
-})
-new DataFile(filename, {
-  parse: (data) => { decypt(JSON.parse(data)) },
-  stringify: (str) => { encrypt(JSON.stringify(str)) }
-})
-```
-
-### Third-party adapters
-
-If you've published an adapter for lowdb, feel free to create a PR to add it here.
-
-### Writing your own adapter
-
-You may want to create an adapter to write `db.data` to YAML, XML, encrypt data, a remote storage, ...
-
-An adapter is a simple class that just needs to expose two methods:
-
-```js
-class AsyncAdapter {
-  read() {
-    /* ... */
-  } // should return Promise<data>
-  write(data) {
-    /* ... */
-  } // should return Promise<void>
-}
-
-class SyncAdapter {
-  read() {
-    /* ... */
-  } // should return data
-  write(data) {
-    /* ... */
-  } // should return nothing
+// Closed at the end of the block: for a script or a test
+{
+  using db = open("db.jsonl", { posts: [] });
 }
 ```
 
-For example, let's say you have some async storage and want to create an adapter for it:
+## From v7 to v8
+
+> [!IMPORTANT]
+> v8 has breaking changes that make it better for agents.
 
 ```js
-import { Low } from 'lowdb'
-import { api } from './AsyncStorage'
+// v7
+const db = await JSONFilePreset("db.json", { posts: [] });
+await db.update(({ posts }) => posts.push(post));
 
-class CustomAsyncAdapter {
-  // Optional: your adapter can take arguments
-  constructor(args) {
-    // ...
-  }
-
-  async read() {
-    const data = await api.read()
-    return data
-  }
-
-  async write(data) {
-    await api.write(data)
-  }
-}
-
-const adapter = new CustomAsyncAdapter()
-const db = new Low(adapter, {})
+// v8
+const db = open("db.jsonl", { posts: [] });
+db.update(({ posts }) => posts.push(post));
 ```
 
-See [`src/adapters/`](src/adapters) for more examples.
-
-#### Custom serialization
-
-To create an adapter for another format than JSON, you can use `TextFile` or `TextFileSync`.
-
-For example:
+From an existing `db.json`:
 
 ```js
-import { Adapter, Low } from 'lowdb'
-import { TextFile } from 'lowdb/node'
-import YAML from 'yaml'
+import { readFileSync } from "node:fs";
 
-class YAMLFile {
-  constructor(filename) {
-    this.adapter = new TextFile(filename)
-  }
-
-  async read() {
-    const data = await this.adapter.read()
-    if (data === null) {
-      return null
-    } else {
-      return YAML.parse(data)
-    }
-  }
-
-  write(obj) {
-    return this.adapter.write(YAML.stringify(obj))
-  }
-}
-
-const adapter = new YAMLFile('file.yaml')
-const db = new Low(adapter, {})
+const db = open("db.jsonl", JSON.parse(readFileSync("db.json", "utf8")));
 ```
+
+What v8 does better:
+
+- **Faster writes**: v7 rewrote the whole file on each write, v8 appends one line. With 10,000 entries: about 1.7 ms → 7 µs.
+- **No lost changes**: in v7, changing `db.data` without `db.write()` was silently lost. v8 throws.
+- **No half-applied changes**: in v7, a failed `update` left `db.data` half changed. In v8, nothing changes.
+- **One API**: `open`, instead of sync and async classes, presets and adapters.
 
 ## Limits
 
-Lowdb doesn't support Node's cluster module.
+- One process per file. A second one is detected at its next write, not prevented.
+- All the data is in memory.
 
-If you have large JavaScript objects (`~10-100MB`) you may hit some performance issues. This is because whenever you call `db.write`, the whole `db.data` is serialized using `JSON.stringify` and written to storage.
-
-Depending on your use case, this can be fine or not. It can be mitigated by doing batch operations and calling `db.write` only when you need it.
-
-If you plan to scale, it's highly recommended to use databases like PostgreSQL or MongoDB instead.
+If you need queries, large data or several processes, use SQLite.

@@ -1,6 +1,17 @@
 {
-  "extends": "@sindresorhus/tsconfig",
   "compilerOptions": {
-    "outDir": "./lib"
+    "rootDir": "src",
+    "outDir": "lib",
+    "declaration": true,
+    "module": "nodenext",
+    "target": "es2024",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+
+    // Node runs the .ts files as they are: only syntax it can strip
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true
   }
 }
