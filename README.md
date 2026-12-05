@@ -15,14 +15,21 @@
 ```js
 import { open } from "lowdb";
 
-const init = { posts: [] }; // if db.jsonl is new
+// Reads db.jsonl, or creates it with init if it does not exist
+const init = { posts: [] };
 const db = open("db.jsonl", init);
 
+// Reads the data
+db.data.posts; // []
+
+// Changes the data: appends one line to db.jsonl
 db.update((draft) => {
   draft.posts.push({ title: "lowdb is awesome", views: 100 });
 });
 
 db.data.posts[0].title; // 'lowdb is awesome'
+
+// Changes outside db.update() throw
 db.data.posts[0].views = 0; // TypeError: lowdb: db.data is read-only
 ```
 
@@ -82,7 +89,7 @@ It is compacted back to the data alone when it gets too large, on `db.close()` a
 
 ### Open
 
-The second argument is the data to create the file with, if it does not exist. The data is always an object.
+Reads the file into `db.data`, or creates it with the second argument if it does not exist. The data is always an object.
 
 `:memory:` writes no file, for tests:
 
@@ -165,8 +172,6 @@ const g = globalThis as { db?: Db<Data> };
 
 export const db = (g.db ??= open<Data>("db.jsonl", { posts: [] }));
 ```
-
-It is closed when the process exits: no `close()` needed. This shares a db within one process: two processes writing the same file are still detected, and refused, at the next write.
 
 ## From v7 to v8
 
