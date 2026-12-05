@@ -1,6 +1,6 @@
 {
   "name": "lowdb",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "description": "Small JSON database for Node",
   "keywords": [
     "JSON",
