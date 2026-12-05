@@ -73,7 +73,7 @@ export class Log {
     const real = realPath(file);
     if (held.has(real)) {
       throw new Error(
-        `lowdb: ${real} is already open in this process. Call open() once and share the returned db; two instances writing the same file would diverge.`,
+        `lowdb: ${real} is already open in this process. Call open() once and share the returned db; two instances writing the same file would diverge. If a dev server reloads this module (HMR in Next.js, Vite…), keep the db on globalThis: globalThis.db ??= open(…)`,
       );
     }
     held.add(real);
