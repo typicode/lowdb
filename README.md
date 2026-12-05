@@ -156,30 +156,17 @@ db.close();
 
 ### Module reloads (HMR)
 
-Opening the same file again after a hot module reload throws because the previous module instance is still open. Keep one instance on `globalThis` and reuse it when the module is evaluated again:
+A dev server that reloads modules (HMR in Next.js, Vite…) runs `open` again while the first db still holds the file, which throws. Keep the db on `globalThis`, so a reload reuses it:
 
 ```ts
 import { open, type Db } from "lowdb";
 
-type Data = { media: string[] };
+const g = globalThis as { db?: Db<Data> };
 
-const globalForDb = globalThis as typeof globalThis & {
-  db?: Db<Data>;
-};
-
-export const db =
-  globalForDb.db ?? open<Data>("data/media.jsonl", { media: [] });
-
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.db = db;
-}
-
-export function getData() {
-  return db.data;
-}
+export const db = (g.db ??= open<Data>("db.jsonl", { posts: [] }));
 ```
 
-Do not close the database after every read or request. Let the process-level instance live until graceful shutdown, or close it explicitly when a script or test is finished. This pattern reuses an instance within one process; it does not allow multiple processes to open the same file.
+It is closed when the process exits: no `close()` needed. This shares a db within one process: two processes writing the same file are still detected, and refused, at the next write.
 
 ## From v7 to v8
 
