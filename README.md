@@ -27,10 +27,11 @@ db.update((draft) => {
   draft.posts.push({ title: "lowdb is awesome", views: 100 });
 });
 
-db.data.posts[0].title; // 'lowdb is awesome'
+// Reads with plain JavaScript: no query API
+db.data.posts.filter((post) => post.views > 50); // [{ title: 'lowdb is awesome', views: 100 }]
 
-// Changes outside db.update() throw
-db.data.posts[0].views = 0; // TypeError: lowdb: db.data is read-only
+// Changes outside db.update() throw, with the fix
+db.data.posts[0].views = 0; // TypeError: lowdb: db.data is read-only. To change it: db.update(…)
 ```
 
 `db.jsonl` after the update
@@ -99,11 +100,17 @@ const db = open(":memory:", { posts: [] });
 
 ### Read
 
-`db.data` is the data, read-only: read it like any object, change it with `update` only.
+`db.data` is the data, read-only. It is plain JavaScript: no query API, read it with the methods you already know.
 
 ```js
+db.data.posts.find((post) => post.id === 1);
 db.data.posts.filter((post) => post.views > 50);
+db.data.posts.some((post) => post.tags.includes("lowdb"));
+db.data.posts.reduce((total, post) => total + post.views, 0);
+db.data.posts.toSorted((a, b) => b.views - a.views).slice(0, 10);
 ```
+
+Methods that change the array in place, like `sort` or `push`, throw: use `toSorted`, or change it with `update`.
 
 ### Update
 
