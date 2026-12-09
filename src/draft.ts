@@ -126,6 +126,12 @@ export function record<T>(root: Container): Recording<T> {
     const path = pathOf(node);
     const before = arr.slice();
     apply(arr);
+    // A sort or reverse that leaves the array as it was changes nothing:
+    // there is no change to append, so no line is written. sort() and
+    // reverse() only reorder, so comparing by reference is exact.
+    if (before.length === arr.length && before.every((value, i) => value === arr[i])) {
+      return node.proxy;
+    }
     journal.push(() => before.forEach((value, i) => (arr[i] = value)));
     ops.push(op("replace", path, JSON.stringify(arr)));
     return node.proxy;

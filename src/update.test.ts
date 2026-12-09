@@ -144,6 +144,46 @@ await test("update follows an array item that moved", () => {
   db.close();
 });
 
+await test("sort and reverse that change nothing write no line", () => {
+  const file = tmp();
+  const db = open(file, init());
+  db.update(({ log }) => {
+    log.push("a");
+  });
+  equal(lines(file).length, 2);
+
+  // One element, already sorted: neither changes anything
+  db.update(({ log, list }) => {
+    log.sort();
+    log.reverse();
+    list.sort();
+    list.reverse();
+  });
+  equal(lines(file).length, 2, "nothing changed, nothing written");
+
+  db.update(({ log }) => {
+    log.push("b");
+  });
+  equal(lines(file).length, 3);
+  db.update(({ log }) => {
+    log.sort();
+  });
+  equal(lines(file).length, 3, "an already sorted array is unchanged");
+
+  // A sort that does change something still writes its line
+  db.update(({ log }) => {
+    equal(
+      log.sort((a, b) => b.localeCompare(a)),
+      log,
+    );
+    log.reverse();
+  });
+  equal(lines(file).length, 4);
+  deepEqual(db.data.log, ["a", "b"]);
+  deepEqual(replay(file), copy(db.data));
+  db.close();
+});
+
 await test("a failed update changes neither the file nor data", () => {
   const file = tmp();
   const db = open(file, init());
