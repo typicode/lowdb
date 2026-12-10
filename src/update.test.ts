@@ -19,6 +19,9 @@ await test("update changes data with plain JavaScript, as one line of the file",
     a.views++;
     a.draft = true;
     delete a.draft;
+    // The same value, or the same object put back: nothing to write
+    a.title = "a";
+    draft.posts["a"] = a;
     draft.posts["b"] = post("b");
     draft.log.push("added b");
   });
