@@ -219,7 +219,7 @@ await test("compacts by itself once the log outgrows the snapshot", () => {
   for (let i = 1; i <= 40; i++) {
     db.update((draft) => {
       draft.n = i;
-      draft.blob = blob;
+      draft.blob = blob + i;
     });
     const count = lines(file).length;
     if (count < previous) compactions++;

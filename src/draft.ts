@@ -199,9 +199,14 @@ export function record<T>(root: Container): Recording<T> {
       }
       const obj = target as Record<string, unknown>;
       const path = pathOf(node);
-      const json = toJSON(value);
       const existed = Object.hasOwn(obj, key);
       const previous = obj[key];
+      // The same value, or the same object read from the draft, changes
+      // nothing: no line is written. References only, as Immer does
+      if (existed && (previous === value || nodes.get(previous as object)?.proxy === value)) {
+        return true;
+      }
+      const json = toJSON(value);
       ops.push(op(existed ? "replace" : "add", `${path}/${escape(key)}`, json));
       obj[key] = JSON.parse(json);
       journal.push(() => {
