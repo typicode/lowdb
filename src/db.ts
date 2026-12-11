@@ -2,6 +2,7 @@
 // them in their own "lib"
 /// <reference lib="esnext.disposable" preserve="true" />
 import path from "node:path";
+import { types } from "node:util";
 
 import { record } from "./draft.ts";
 import { Log } from "./log.ts";
@@ -111,7 +112,7 @@ export class Db<T = unknown> implements Disposable {
     this.#updating = true;
     try {
       const result: unknown = fn(recording.draft);
-      if (result instanceof Promise) {
+      if (types.isPromise(result)) {
         // What it does after an await fails on the dead draft: this error says it all
         result.catch(() => undefined);
         throw new TypeError(

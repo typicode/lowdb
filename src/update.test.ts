@@ -1,6 +1,7 @@
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 import { open } from "./db.ts";
 import { copy, lines, patches, replay, tmp } from "./helper.test.ts";
@@ -254,6 +255,24 @@ await test("a failed update changes neither the file nor data", () => {
 
   db.update(({ log }) => void log.push("still works"));
   equal(db.data.log.at(-1), "still works");
+  db.close();
+});
+
+await test("update rolls back when a callback returns a promise from another realm", () => {
+  const file = tmp();
+  const db = open(file, init());
+  const before = readFileSync(file, "utf8");
+
+  throws(
+    () =>
+      db.update(({ log }) => {
+        log.push("must roll back");
+        return runInNewContext("Promise.resolve()") as Promise<void>;
+      }),
+    /synchronous/,
+  );
+  deepEqual(db.data.log, []);
+  equal(readFileSync(file, "utf8"), before);
   db.close();
 });
 
