@@ -175,6 +175,8 @@ A dev server that reloads modules (HMR in Next.js, Vite…) runs `open` again wh
 ```ts
 import { open, type Db } from "lowdb";
 
+type Data = { posts: { title: string; views: number }[] };
+
 const g = globalThis as { db?: Db<Data> };
 
 export const db = (g.db ??= open<Data>("db.jsonl", { posts: [] }));
