@@ -69,6 +69,8 @@ When the process exits, it is compacted back to the data
 npm install lowdb
 ```
 
+Node 22 or later.
+
 ## Why lowdb
 
 An agent can write a JSON database, but it will ask you to choose: the file format, what a crash mid-write leaves, what a failed update does to the file. Then you maintain that code.
@@ -162,7 +164,8 @@ db.close();
 ```
 
 ```js
-// Closed at the end of the block: for a script or a test
+// Closed at the end of the block: for a script or a test.
+// `using` needs Node 24: on Node 22, call db.close()
 {
   using db = open("db.jsonl", { posts: [] });
 }

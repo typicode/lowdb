@@ -14,6 +14,6 @@ jobs:
       # The version in "engines"
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.x
+          node-version: 22.x
       - run: npm ci
       - run: npm run check
